@@ -66,6 +66,11 @@ jobs:
           df -h /
           free -h
 
+      - name: Add swap on the runner's secondary disk
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 30
+
       - name: Install repo launcher
         shell: bash
         run: |
@@ -120,6 +125,9 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
+          # soong_build analysis of the full AERA tree exhausted 15 GiB RAM + 10 GiB swap
+          export GOGC=50
+          export GOMEMLIMIT=11GiB
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
           lunch twrp_miatoll-bp2a-eng
