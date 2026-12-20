@@ -128,7 +128,7 @@ jobs:
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
           lunch twrp_miatoll-bp2a-eng
-          mka adbd recoveryimage -j16
+          mka adbd recoveryimage -j"$(nproc)"
           set -u
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
