@@ -12,3 +12,6 @@ AERA_OPTIONS_LIST_NUM := 11
 AERA_NO_TREBLE_COMPATIBILITY_CHECK := 1
 AERA_EXCLUDE_OFFLINE_ROOT_PROVIDERS := 1
 AERA_ENABLE_WLAN := 1
+
+# Flashlight: AERA auto-picks /sys/class/leds/flashlight (present on this device)
+AERA_FLASHLIGHT_ENABLE := 1
