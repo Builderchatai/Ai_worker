@@ -57,10 +57,13 @@ jobs:
           for d in /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
                    /usr/local/share/boost /usr/share/swift /usr/local/lib/node_modules \
                    /usr/local/share/chromium /home/runner/.cache /home/runner/.npm \
-                   /home/runner/.gradle; do
+                   /home/runner/.gradle /opt/hostedtoolcache /usr/lib/jvm /usr/share/miniconda \
+                   /opt/microsoft /opt/az /usr/local/julia* /usr/local/aws-cli /usr/local/share/powershell \
+                   /usr/lib/google-cloud-sdk /usr/lib/mono /usr/share/gradle*; do
             sudo rm -rf "$d" &
           done
           wait
+          sudo docker system prune -af >/dev/null 2>&1 || true
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
           df -h /
@@ -125,6 +128,7 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
+          df -h / /mnt
           set +u
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
