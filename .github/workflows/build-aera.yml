@@ -36,7 +36,7 @@ jobs:
     name: Sync AERA 16 and build recovery
     needs: [erabous-kernel]
     if: ${{ always() && (needs.erabous-kernel.result == 'success' || needs.erabous-kernel.result == 'skipped') }}
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
       AERA_BUILD_DEVICE: miatoll
@@ -69,6 +69,11 @@ jobs:
           df -h /
           free -h
 
+      - name: Add swap on the runner's secondary disk
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 30
+
       - name: Install repo launcher
         shell: bash
         run: |
@@ -84,7 +89,7 @@ jobs:
           mkdir -p AERA_16.0
           cd AERA_16.0
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
-          repo sync -c --force-sync --no-clone-bundle --no-tags -j8
+          repo sync -c --force-sync --no-clone-bundle --no-tags -j4
 
       - name: Add miatoll device tree
         shell: bash
@@ -123,12 +128,12 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
-          df -h /; free -h
+          df -h / /mnt
           set +u
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
           lunch twrp_miatoll-bp2a-eng
-          mka adbd recoveryimage -j16
+          mka adbd recoveryimage -j4
           set -u
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;

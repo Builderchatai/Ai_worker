@@ -34,7 +34,7 @@ For a manual local build, use an AERA 16.0 checkout with the required private-so
 repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
 repo sync -c --force-sync --no-clone-bundle --no-tags -j4
 git clone -b main \
-  https://github.com/Builderchatai/Ai_worker.git \
+  https://github.com/Nihal-live/Ai_worker.git \
   device/xiaomi/miatoll
 export AERA_BUILD_DEVICE=miatoll
 export MIATOLL_FBE_VARIANT=FBEv2
