@@ -125,9 +125,6 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
-          # soong_build analysis of the full AERA tree exhausted 15 GiB RAM + 10 GiB swap
-          export GOGC=50
-          export GOMEMLIMIT=11GiB
           set +u
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
