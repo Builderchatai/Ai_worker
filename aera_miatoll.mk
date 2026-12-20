@@ -13,5 +13,8 @@ AERA_NO_TREBLE_COMPATIBILITY_CHECK := 1
 AERA_EXCLUDE_OFFLINE_ROOT_PROVIDERS := 1
 AERA_ENABLE_WLAN := 1
 
-# Flashlight: AERA auto-picks /sys/class/leds/flashlight (present on this device)
+# Flashlight: PM6150L dual LED flash needs torch_0/torch_1 + switch_2 driven in
+# order. Use the virtual /tmp/flashlight node provided by miatoll_flashlight.sh
+# (the legacy /sys/class/leds/flashlight node fails in qpnp-flash-v2).
 AERA_FLASHLIGHT_ENABLE := 1
+AERA_FL_PATH1 := /tmp/flashlight
