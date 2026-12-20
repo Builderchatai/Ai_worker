@@ -61,6 +61,11 @@ service wrapped-key /system/bin/wrappedkey-fix.sh
 
 on init
     write /sys/class/leds/vibrator/trigger "transient"
+    # Let prepdecrypt copy the installed ROM's OS version and security patch
+    # levels (system + vendor) before keymaster starts. Without this, recovery
+    # keeps its own older patch level, keymaster tries to upgrade the FBEv2
+    # keyblob (error -62), and /data decryption fails.
+    setprop prepdecrypt.setpatch true
 
 on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
