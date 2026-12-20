@@ -12,11 +12,11 @@ aera_get_target_device() {
     fi
 }
 
-if [[ -z "$1" && -z "$AERA_BUILD_DEVICE" ]]; then
+if [[ -z "${1:-}" && -z "${AERA_BUILD_DEVICE:-}" ]]; then
     aera_get_target_device
 fi
 
-if [[ "$1" == "$FDEVICE" || "$AERA_BUILD_DEVICE" == "$FDEVICE" ]]; then
+if [[ "${1:-}" == "$FDEVICE" || "${AERA_BUILD_DEVICE:-}" == "$FDEVICE" ]]; then
     # Do not set AERA_BUILD_DEVICE here: the build caller must export it before
     # sourcing build/envsetup.sh, as required by AERA's build environment.
     export LC_ALL=C

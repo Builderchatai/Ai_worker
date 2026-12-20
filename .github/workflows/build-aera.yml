@@ -128,10 +128,12 @@ jobs:
           # soong_build analysis of the full AERA tree exhausted 15 GiB RAM + 10 GiB swap
           export GOGC=50
           export GOMEMLIMIT=11GiB
+          set +u
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
           lunch twrp_miatoll-bp2a-eng
           mka adbd recoveryimage -j4
+          set -u
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
           find "$GITHUB_WORKSPACE/aera-artifacts" -maxdepth 1 -type f -name '*.img' -print -quit | grep -q . || {
