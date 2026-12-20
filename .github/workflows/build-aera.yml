@@ -36,7 +36,7 @@ jobs:
     name: Sync AERA 16 and build recovery
     needs: [erabous-kernel]
     if: ${{ always() && (needs.erabous-kernel.result == 'success' || needs.erabous-kernel.result == 'skipped') }}
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
       AERA_BUILD_DEVICE: miatoll
@@ -69,6 +69,23 @@ jobs:
           df -h /
           free -h
 
+      - name: Add 24G swap on /mnt and tune memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 24G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon --priority 10 /mnt/swapfile
+          sudo sysctl -w vm.swappiness=100 vm.vfs_cache_pressure=200 vm.overcommit_memory=1
+          sudo mkdir -p /mnt/aera-out
+          sudo chown -R "$USER:$USER" /mnt/aera-out
+          mkdir -p "$GITHUB_WORKSPACE/AERA_16.0/out"
+          sudo mount --bind /mnt/aera-out "$GITHUB_WORKSPACE/AERA_16.0/out"
+          free -h; df -h / /mnt
+
       - name: Install repo launcher
         shell: bash
         run: |
@@ -84,7 +101,7 @@ jobs:
           mkdir -p AERA_16.0
           cd AERA_16.0
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
-          repo sync -c --force-sync --no-clone-bundle --no-tags -j4
+          repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
 
       - name: Add miatoll device tree
         shell: bash
