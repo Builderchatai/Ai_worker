@@ -40,7 +40,6 @@ TARGET_SUPPORTS_64_BIT_APPS := true
 TARGET_IS_64_BIT := true
 
 # Bootloader
-PRODUCT_PLATFORM := atoll
 TARGET_BOOTLOADER_BOARD_NAME := atoll
 TARGET_NO_BOOTLOADER := true
 TARGET_USES_UEFI := true
@@ -67,7 +66,7 @@ BOARD_KERNEL_CMDLINE := console=ttyMSM0,115200n8 \
 	androidboot.selinux=permissive \
 	androidboot.init_fatal_reboot_target=recovery
 
-BOARD_KERNEL_IMAGE_NAME := Image
+BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
 
 BOARD_KERNEL_PAGESIZE := 4096
 BOARD_BOOT_HEADER_VERSION := 2
@@ -102,7 +101,7 @@ else
 endif
 BOARD_PREBUILT_DTBOIMAGE := $(KERNEL_DIRECTORY)/dtbo.img
 TARGET_PREBUILT_KERNEL := $(KERNEL_DIRECTORY)/Image.gz-dtb
-BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilt/dtbs
+BOARD_PREBUILT_DTBIMAGE_DIR := $(KERNEL_DIRECTORY)/dtbs
 
 # Avb
 BOARD_AVB_ENABLE := true
@@ -150,7 +149,6 @@ AERA_EXCLUDE_APEX := true
 AERA_EXCLUDE_DEFAULT_USB_INIT := true
 AERA_DEFAULT_LANGUAGE := en
 AERA_INPUT_BLACKLIST := "hbtp_vm"
-AERA_NO_TREBLE_COMPATIBILITY_CHECK := 1
 AERA_USE_TOOLBOX := true
 AERA_UI_ADAPTIVE_RESOLUTION := true
 AERA_BRIGHTNESS_PATH := "/sys/class/backlight/panel0-backlight/brightness"
@@ -158,8 +156,6 @@ AERA_FRAMERATE := 60
 AERA_NO_SCREEN_BLANK := true
 AERA_SCREEN_BLANK_ON_BOOT := true
 AERA_THEME := portrait_hdpi
-AERA_DEVICE_VERSION := Xiaomi_miatoll
-AERA_EXCLUDE_OFFLINE_ROOT_PROVIDERS := 1
 
 # AERA source builds this legacy 4.14 device with its software renderer until
 # a matching GPU path is confirmed on hardware. Do not copy Chiron's KGSL flag.
@@ -185,22 +181,16 @@ BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 # deal with "error: overriding commands for target" problems
 BUILD_BROKEN_DUP_RULES := true
 
-# Select matching encryption metadata, fstab, and wrapped-key compatibility.
+# Select matching recovery fstab and display defaults for the installed ROM.
 # AERA bring-up defaults to FBEv2; select FBEv1 only for a ROM verified to use it.
-MIATOLL_FBE_VARIANT ?= FBEv2
 ifeq ($(MIATOLL_FBE_VARIANT),FBEv2)
     TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery/FBEv2/recovery-fbev2.fstab
-    PRODUCT_COPY_FILES += $(DEVICE_PATH)/recovery/FBEv2/recovery-fbev2.fstab:$(TARGET_COPY_OUT_RAMDISK)/etc/recovery.fstab
-    PRODUCT_COPY_FILES += $(DEVICE_PATH)/recovery/FBEv2/recovery-fbev2-wrap0.fstab:$(TARGET_COPY_OUT_RAMDISK)/etc/recovery-fbev2-wrap0.fstab
     AERA_DEFAULT_BRIGHTNESS := 1638
     AERA_MAX_BRIGHTNESS := 4095
-else ifeq ($(MIATOLL_FBE_VARIANT),FBEv1)
+else
     TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery/FBEv1/recovery-fbev1.fstab
-    PRODUCT_COPY_FILES += $(DEVICE_PATH)/recovery/FBEv1/recovery-fbev1.fstab:$(TARGET_COPY_OUT_RAMDISK)/etc/recovery.fstab
     AERA_DEFAULT_BRIGHTNESS := 1200
     AERA_MAX_BRIGHTNESS := 2047
-else
-    $(error Unsupported MIATOLL_FBE_VARIANT='$(MIATOLL_FBE_VARIANT)'; choose FBEv1 or FBEv2)
 endif
 #
 # debug for backups

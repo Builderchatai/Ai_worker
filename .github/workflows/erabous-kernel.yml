@@ -8,7 +8,8 @@ on:
       KERNEL_REPO: { type: string, required: false, default: 'https://github.com/Nihal-live/Erabous_Kernel.git' }
       KERNEL_BRANCH: { type: string, required: false, default: 'main' }
       DEVICE_NAME: { type: string, required: false, default: 'miatoll' }
-      DEVICE_TREE_BRANCH: { type: string, required: false, default: 'arena/39f3296d-ofox-builder-miatoll' }
+      BUILD_MODE: { type: string, required: false, default: 'kernel-only' }
+      KERNEL_VARIANT: { type: string, required: false, default: 'fbev2' }
 
 concurrency:
   group: aera-kernel-${{ github.ref }}
@@ -48,7 +49,7 @@ jobs:
       run: |
         set -Eeuo pipefail
         git clone --depth=1 --branch main \
-          https://github.com/Nihal-live/AERA-Action-Builder.git \
+          https://github.com/Nihal-live/OrangeFox-Action-Builder.git \
           "${RUNNER_TEMP}/aera-builder-support"
         test -x "${RUNNER_TEMP}/${TOUCHSCREEN_PORT_INSTALLER}"
 

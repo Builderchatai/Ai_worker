@@ -18,7 +18,6 @@ PRODUCT_MAKEFILES := \
     $(LOCAL_DIR)/twrp_miatoll.mk
 
 COMMON_LUNCH_CHOICES := \
-    twrp_miatoll-user \
-    twrp_miatoll-userdebug \
-    twrp_miatoll-eng
-#
+    twrp_miatoll-bp2a-user \
+    twrp_miatoll-bp2a-userdebug \
+    twrp_miatoll-bp2a-eng

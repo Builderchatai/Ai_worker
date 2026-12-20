@@ -7,6 +7,7 @@ DEVICE_PATH := device/xiaomi/miatoll
 $(call inherit-product, $(DEVICE_PATH)/aera_miatoll.mk)
 
 # Dynamic partitions and storage
+PRODUCT_PLATFORM := atoll
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
 PRODUCT_SHIPPING_API_LEVEL := 30
 
@@ -26,12 +27,8 @@ PRODUCT_SOONG_NAMESPACES += \
 # Device-name aliases accepted by ROM and installer metadata
 TARGET_OTA_ASSERT_DEVICE := miatoll,curtana,excalibur,gram,joyeuse
 
-# Bundle Qualcomm recovery init actions. Fstab is selected in BoardConfig.mk.
-PRODUCT_COPY_FILES += \
-    $(DEVICE_PATH)/recovery/root/init.recovery.qcom.rc:$(TARGET_COPY_OUT_RAMDISK)/init.recovery.qcom.rc \
-    $(DEVICE_PATH)/recovery/root/init.recovery.usb.rc:$(TARGET_COPY_OUT_RAMDISK)/init.recovery.usb.rc \
-    $(DEVICE_PATH)/recovery/root/ueventd.qcom.rc:$(TARGET_COPY_OUT_RAMDISK)/ueventd.qcom.rc \
-
+# Init scripts and ueventd.qcom.rc are picked up from recovery/root; the fstab is
+# selected via TARGET_RECOVERY_FSTAB in BoardConfig.mk.
 
 BOARD_USES_METADATA_PARTITION := true
 BOARD_USES_QCOM_FBE_DECRYPTION := true
@@ -54,14 +51,15 @@ AERA_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
     $(TARGET_OUT_SYSTEM_EXT_SHARED_LIBRARIES)/vendor.display.config@2.0.so \
     $(TARGET_OUT_SYSTEM_EXT_SHARED_LIBRARIES)/libdisplayconfig.qti.so
 
-# Package the variant's wrapped-key hook into recovery ramdisk.
+# Package the variant's wrapped-key hook into the recovery ramdisk.
 ifeq ($(MIATOLL_FBE_VARIANT),FBEv2)
 PRODUCT_COPY_FILES += \
-    $(DEVICE_PATH)/recovery/FBEv2/wrappedkey-fix-fbev2.sh:$(TARGET_COPY_OUT_RAMDISK)/system/bin/wrappedkey-fix.sh
-else ifeq ($(MIATOLL_FBE_VARIANT),FBEv1)
+    $(DEVICE_PATH)/recovery/FBEv2/wrappedkey-fix-fbev2.sh:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/wrappedkey-fix.sh \
+    $(DEVICE_PATH)/recovery/FBEv2/recovery-fbev2-wrap0.fstab:$(TARGET_COPY_OUT_RECOVERY)/root/system/etc/recovery-fbev2-wrap0.fstab
+else
 PRODUCT_COPY_FILES += \
-    $(DEVICE_PATH)/recovery/FBEv1/wrappedkey-fix-fbev1.sh:$(TARGET_COPY_OUT_RAMDISK)/system/bin/wrappedkey-fix.sh \
-    $(DEVICE_PATH)/recovery/FBEv1/recovery-fbev1.fstab:$(TARGET_COPY_OUT_RAMDISK)/etc/recovery-fbev1.fstab
+    $(DEVICE_PATH)/recovery/FBEv1/wrappedkey-fix-fbev1.sh:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/wrappedkey-fix.sh \
+    $(DEVICE_PATH)/recovery/FBEv1/recovery-fbev1.fstab:$(TARGET_COPY_OUT_RECOVERY)/root/system/etc/recovery-fbev1.fstab
 endif
 
 # Keep the process scheduling profiles required by logd and key services.

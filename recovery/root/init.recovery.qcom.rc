@@ -42,7 +42,7 @@ service vibratorfeature-hal-1-0 /system/bin/vendor.xiaomi.hardware.vibratorfeatu
     disabled
     setenv LD_LIBRARY_PATH /vendor/lib64:/vendor/lib:/system/lib64:/system/lib:/sbin
     seclabel u:r:recovery:s0
-    onrestart restart vibratorfeature
+    onrestart restart vibratorfeature-hal-1-0
 
 service unified-script /system/bin/unified-script.sh
     user root
