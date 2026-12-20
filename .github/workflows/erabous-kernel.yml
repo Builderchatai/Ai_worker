@@ -35,7 +35,7 @@ jobs:
   kernel:
     name: 🧩 Kernel · Erabous + Yuki FT8756 · miatoll · ${{ github.actor }}
     # Neutron Clang 24 requires GLIBC 2.38; Ubuntu 22.04 ships older GLIBC.
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 350
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
