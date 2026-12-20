@@ -69,11 +69,6 @@ jobs:
           df -h /
           free -h
 
-      - name: Add swap on the runner's secondary disk
-        uses: pierotofy/set-swap-space@master
-        with:
-          swap-size-gb: 30
-
       - name: Install repo launcher
         shell: bash
         run: |
@@ -133,7 +128,7 @@ jobs:
           source device/xiaomi/miatoll/vendorsetup.sh
           source build/envsetup.sh
           lunch twrp_miatoll-bp2a-eng
-          mka adbd recoveryimage -j4
+          mka adbd recoveryimage -j16
           set -u
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
