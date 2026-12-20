@@ -1,0 +1,533 @@
+name: Build Erabous kernel for AERA miatoll
+
+on:
+  workflow_dispatch:
+
+  workflow_call:
+    inputs:
+      KERNEL_REPO: { type: string, required: false, default: 'https://github.com/Nihal-live/Erabous_Kernel.git' }
+      KERNEL_BRANCH: { type: string, required: false, default: 'main' }
+      DEVICE_NAME: { type: string, required: false, default: 'miatoll' }
+      DEVICE_TREE_BRANCH: { type: string, required: false, default: 'arena/39f3296d-ofox-builder-miatoll' }
+
+concurrency:
+  group: aera-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KERNEL_BUILD_DIR: ${{ github.workspace }}/kernel-build
+  KERNEL_REPO: ${{ inputs.KERNEL_REPO }}
+  KERNEL_BRANCH: ${{ inputs.KERNEL_BRANCH }}
+  KERNEL_DEFCONFIG: vendor/xiaomi/miatoll_defconfig
+  NEUTRON_TAG: '06092026'
+  NEUTRON_DIR: /home/runner/neutron-clang
+  KERNEL_CCACHE_DIR: /home/runner/.ccache-kernel
+  KERNEL_CACHE_FLAVOR: source
+  TOUCHSCREEN_PORT_INSTALLER: aera-builder-support/ports/yuki-touchscreen/install.sh
+  PATCH_DIR: ''
+
+jobs:
+  kernel:
+    name: 🧩 Kernel · Erabous + Yuki FT8756 · miatoll · ${{ github.actor }}
+    # Neutron Clang 24 requires GLIBC 2.38; Ubuntu 22.04 ships older GLIBC.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: read
+    steps:
+    - name: 📥 Checkout
+      uses: actions/checkout@v7
+
+    - name: 📥 Fetch Yuki FT8756 kernel port helper
+      run: |
+        set -Eeuo pipefail
+        git clone --depth=1 --branch main \
+          https://github.com/Nihal-live/AERA-Action-Builder.git \
+          "${RUNNER_TEMP}/aera-builder-support"
+        test -x "${RUNNER_TEMP}/${TOUCHSCREEN_PORT_INSTALLER}"
+
+    - name: 🧹 Fast clean-up (parallel)
+      run: |
+        # The Android source sync left only 8.5 GiB free at recovery build
+        # start. Remove disposable preinstalled toolchains and caches first.
+        for d in /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                 /opt/hostedtoolcache /opt/az /opt/microsoft /usr/local/share/boost \
+                 /usr/share/swift /usr/local/lib/node_modules /usr/local/share/chromium \
+                 /usr/local/share/powershell /usr/local/lib/heroku; do
+          sudo rm -rf "$d" &
+        done
+        wait
+        sudo apt-get clean
+        sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+        df -h /
+        free -h
+
+    - name: 💾 Swap Space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: 12
+
+    - name: 📊 Disk and memory
+      run: |
+        df -h
+        free -h
+        nproc
+
+    # ------------------------------------------------------------------
+    # Kernel: clone KERNEL_REPO @ KERNEL_BRANCH, apply PATCH_DIR/*.patch,
+    # build Image.gz-dtb.  Runs for BUILD_MODE = full | kernel-only.
+    # ------------------------------------------------------------------
+    - name: ♻️ Restore kernel ccache
+      if: true
+      uses: actions/cache/restore@v6
+      with:
+        path: /home/runner/.ccache-kernel
+        key: kernel-ccache-${{ inputs.DEVICE_NAME }}-${{ env.KERNEL_CACHE_FLAVOR }}-${{ inputs.KERNEL_BRANCH }}-${{ github.run_id }}
+        restore-keys: |
+          kernel-ccache-${{ inputs.DEVICE_NAME }}-${{ env.KERNEL_CACHE_FLAVOR }}-${{ inputs.KERNEL_BRANCH }}-
+
+    - name: ♻️ Restore Erabous Neutron Clang cache
+      if: inputs.KERNEL_REPO == 'https://github.com/Nihal-live/Erabous_Kernel.git'
+      uses: actions/cache/restore@v6
+      with:
+        path: /home/runner/neutron-clang
+        key: neutron-clang-${{ runner.os }}-06092026
+
+    - name: 🔨 Build kernel (clone + patches + Image.gz-dtb)
+      if: true
+      run: |
+        set -Eeuo pipefail
+        exec > >(tee -a "${GITHUB_WORKSPACE}/kernel_build.log") 2>&1
+        on_exit() {
+          rc=$?
+          trap - EXIT
+          if [ "$rc" -ne 0 ]; then
+            echo "=== kernel failure diagnostics (exit $rc) ==="
+            tail -n 120 "${GITHUB_WORKSPACE}/kernel_build.log" || true
+            df -h /
+            free -h
+          fi
+          exit "$rc"
+        }
+        trap on_exit EXIT
+        echo "=== kernel build: mode=kernel-only repo=$KERNEL_REPO branch=$KERNEL_BRANCH ==="
+        echo "Neutron version=${NEUTRON_TAG:-unset}; requested compiler=${NEUTRON_DIR:-unset}/bin/clang"
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zip zstd \
+          ccache clang lld llvm gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+        if [ "$KERNEL_REPO" = "https://github.com/Nihal-live/Erabous_Kernel.git" ]; then
+          CLANG="$NEUTRON_DIR/bin/clang"
+          if [ ! -x "$CLANG" ]; then
+            TARBALL="${RUNNER_TEMP}/neutron-clang-${NEUTRON_TAG}.tar.zst"
+            URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${NEUTRON_TAG}/neutron-clang-${NEUTRON_TAG}.tar.zst"
+            curl -fL --retry 5 --retry-delay 5 --connect-timeout 20 -o "$TARBALL" "$URL"
+            rm -rf "$NEUTRON_DIR" && mkdir -p "$NEUTRON_DIR"
+            tar --use-compress-program=unzstd -xf "$TARBALL" -C "$NEUTRON_DIR"
+            if [ ! -x "$CLANG" ]; then
+              FOUND=$(find "$NEUTRON_DIR" -maxdepth 4 -type f -path '*/bin/clang' | head -1)
+              [ -n "$FOUND" ] || { echo "::error::Neutron archive has no bin/clang"; exit 1; }
+              NEUTRON_DIR=$(dirname "$(dirname "$FOUND")")
+              CLANG="$NEUTRON_DIR/bin/clang"
+            fi
+          fi
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip; do
+            [ -x "$NEUTRON_DIR/bin/$tool" ] || { echo "::error::Neutron is missing bin/$tool"; exit 1; }
+          done
+          RESOLVED_CLANG=$(readlink -f "$CLANG")
+          case "$RESOLVED_CLANG" in
+            "$NEUTRON_DIR"/*) ;;
+            *) echo "::error::Expected Neutron Clang under $NEUTRON_DIR, got $RESOLVED_CLANG"; exit 1 ;;
+          esac
+          echo "Verified Neutron Clang path: $RESOLVED_CLANG"
+          "$CLANG" --version | head -2
+          # Erabous enables CONFIG_LLVM_POLLY and passes these exact LLVM
+          # flags during compilation. Probe now so unsupported Polly flags
+          # fail clearly before the expensive kernel build starts.
+          POLLY_FLAGS=(
+            -mllvm -polly
+            -mllvm -polly-ast-use-context
+            -mllvm -polly-detect-keep-going
+            -mllvm -polly-invariant-load-hoisting
+            -mllvm -polly-vectorizer=stripmine
+            -mllvm -polly-loopfusion-greedy=1
+            -mllvm -polly-reschedule=1
+            -mllvm -polly-postopts=1
+            -mllvm -polly-scheduling=dynamic
+            -mllvm -polly-scheduling-chunksize=1
+            -mllvm -polly-run-dce
+          )
+          printf 'int probe(int a, int b) { return a * b + 1; }\n' > /tmp/polly-probe.c
+          if ! "$CLANG" -target aarch64-linux-gnu -O2 "${POLLY_FLAGS[@]}" -c /tmp/polly-probe.c -o /tmp/polly-probe.o 2>/tmp/polly-probe.err; then
+            echo "::error::Neutron Clang cannot accept the Polly flags requested by the Erabous defconfig"
+            sed -n '1,35p' /tmp/polly-probe.err
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=Polly toolchain probe::$line"
+            done < /tmp/polly-probe.err
+            exit 1
+          fi
+          echo "Neutron Polly flag probe passed"
+          export PATH="$NEUTRON_DIR/bin:$PATH"
+        fi
+
+        # ccache for the kernel build. Debian/Ubuntu's ccache package only
+        # masquerades a fixed set of compiler names (cc/gcc/g++/clang/...),
+        # which doesn't reliably cover a *cross*-prefixed binary like
+        # aarch64-linux-gnu-gcc. Make our own masquerade symlinks instead
+        # of relying on that, so both the clang path and the gcc-fallback
+        # path get cached regardless of what the distro package covers.
+        export CCACHE_DIR="$KERNEL_CCACHE_DIR"
+        mkdir -p "$CCACHE_DIR"
+        ccache --set-config=max_size=2G
+        ccache --set-config=compression=true
+        CCACHE_BIN_DIR=/tmp/kernel-ccache-bin
+        mkdir -p "$CCACHE_BIN_DIR"
+        for name in clang clang++ aarch64-linux-gnu-gcc aarch64-linux-gnu-g++; do
+          ln -sf "$(command -v ccache)" "$CCACHE_BIN_DIR/$name"
+        done
+        export PATH="$CCACHE_BIN_DIR:$PATH"
+        ccache -z
+
+        if [[ "${KERNEL_REPO%.git}" == "https://github.com/${GITHUB_REPOSITORY}" ]]; then
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone --depth 1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "${GITHUB_WORKSPACE}/kernel_src"
+        else
+          git clone --depth 1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "${GITHUB_WORKSPACE}/kernel_src"
+        fi
+        cd "${GITHUB_WORKSPACE}/kernel_src"
+        git log -1 --oneline
+
+        # Overlay the complete pinned Yuki FT8756 driver and only its required
+        # LCT helper services onto Imperial-X. Keep the rest of Imperial-X.
+        bash "${RUNNER_TEMP}/${TOUCHSCREEN_PORT_INSTALLER}" "$PWD"
+
+        # ---- apply optional patches ----
+        if [ -n "$PATCH_DIR" ]; then
+          PD="${GITHUB_WORKSPACE}/${PATCH_DIR}"
+          if [ ! -d "$PD" ]; then
+            echo "::error::PATCH_DIR '$PATCH_DIR' not found in this repo (add your patches folder)"
+            exit 1
+          fi
+          shopt -s nullglob
+          PLIST=("$PD"/*.patch)
+          shopt -u nullglob
+          if [ ${#PLIST[@]} -eq 0 ]; then
+            echo "::error::no *.patch files in '$PATCH_DIR' (set PATCH_DIR: '' in the yml to build unpatched)"
+            exit 1
+          fi
+          for p in "${PLIST[@]}"; do
+            echo "== applying $(basename "$p") =="
+            if patch -p1 -N --dry-run < "$p" >/dev/null 2>&1; then
+              patch -p1 -N < "$p"
+            elif patch -p1 -R --dry-run < "$p" >/dev/null 2>&1; then
+              echo "   (already applied, skipping)"
+            else
+              echo "::error::$(basename "$p") does not apply to $KERNEL_BRANCH"
+              exit 1
+            fi
+          done
+        else
+          echo "PATCH_DIR is empty -> building WITHOUT patches"
+        fi
+
+        # Recovery has no need for KernelSU/root integration. Erabous keeps
+        # KernelSU as a symlink to an external checkout, so remove its Kconfig
+        # and Makefile hooks before configuration rather than fetching or
+        # building the root manager into this recovery kernel.
+        if [ "$KERNEL_REPO" = "https://github.com/Nihal-live/Erabous_Kernel.git" ]; then
+          sed -i '/^[[:space:]]*source "drivers\/kernelsu\/Kconfig"[[:space:]]*$/d' drivers/Kconfig
+          sed -i '/CONFIG_KSU.*kernelsu/d' drivers/Makefile
+          if grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || grep -q 'CONFIG_KSU.*kernelsu' drivers/Makefile; then
+            echo "::error::Failed to remove Erabous KernelSU build hooks"
+            exit 1
+          fi
+        fi
+
+        # Erabous already carries its own Miatoll/UFS Deadline profile.
+        # Keep those reviewed source defaults rather than replacing them with
+        # generic values: 100 ms read, 1500 ms write, starvation=4, batch=8.
+        if [ "$KERNEL_REPO" = "https://github.com/Nihal-live/Erabous_Kernel.git" ]; then
+          python3 - <<'PY_DEADLINE'
+        from pathlib import Path
+        import sys
+        path = Path("block/deadline-iosched.c")
+        text = path.read_text()
+        expected = [
+            "static const int read_expire = HZ / 10;",
+            "static const int write_expire = 3 * HZ / 2;",
+            "static const int writes_starved = 4;",
+            "static const int fifo_batch = 8;",
+        ]
+        for line in expected:
+            if text.count(line) != 1:
+                sys.exit(f"::error::Expected Erabous UFS deadline setting {line!r}; refusing to silently build a different profile")
+        print("Verified Erabous Deadline defaults: read=100 ms, write=1500 ms, writes_starved=4, fifo_batch=8")
+        PY_DEADLINE
+        fi
+
+        # ---- configure + build (clang first, gcc fallback) ----
+        make O=out ARCH=arm64 "$KERNEL_DEFCONFIG"
+
+        # Keep the proven Imperial-X recovery defconfig intact except for the
+        # minimum FT8756 stack, EROFS support, and LZ4 ramdisk decompression.
+        # Reapply identically on GCC fallback. Keep Erabous' single-queue
+        # writeback throttling and scheduler choices; do not force MQ-only
+        # schedulers onto this legacy 4.14 UFS path.
+        configure_recovery_features() {
+          ./scripts/config --file out/.config \
+            --enable TOUCHSCREEN_COMMON \
+            --enable TOUCHSCREEN_FTS_SPI \
+            --enable EROFS_FS \
+            --enable EROFS_FS_XATTR \
+            --enable EROFS_FS_POSIX_ACL \
+            --enable EROFS_FS_SECURITY \
+            --enable EROFS_FS_ZIP \
+            --enable RD_GZIP \
+            --enable RD_BZIP2 \
+            --enable RD_LZMA \
+            --enable RD_XZ \
+            --enable RD_LZO \
+            --enable RD_LZ4 \
+            --enable HZ_300 \
+            --enable IOSCHED_DEADLINE \
+            --enable DEFAULT_DEADLINE \
+            --disable DEFAULT_NOOP \
+            --disable DEFAULT_CFQ \
+            --set-str DEFAULT_IOSCHED "deadline" \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
+            --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
+            --enable CPU_FREQ_GOV_PERFORMANCE \
+            --disable CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+            --enable BLK_WBT \
+            --enable BLK_DEV_THROTTLING \
+            --disable KSU \
+            --disable KSU_SUSFS \
+            --disable TOUCHSCREEN_NT36xxx_HOSTDL_SPI \
+            --disable TOUCHSCREEN_AAABBB_TOUCHFEATURE
+          make O=out ARCH=arm64 olddefconfig
+          grep -E '^(CONFIG_TOUCHSCREEN_COMMON|CONFIG_TOUCHSCREEN_FTS_SPI|CONFIG_EROFS_FS(=|_)|CONFIG_RD_LZ4|# CONFIG_TOUCHSCREEN_NT36xxx_HOSTDL_SPI is not set|CONFIG_TOUCHSCREEN_AAABBB_TOUCHFEATURE)' out/.config || true
+          for required in CONFIG_CPU_FREQ_GOV_SCHEDUTIL CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL; do
+            if ! grep -qx "${required}=y" out/.config; then
+              echo "::error::Required schedutil CPUFreq setting ${required}=y is absent from the final config"
+              exit 1
+            fi
+          done
+          if grep -qx 'CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y' out/.config; then
+            echo "::error::Conflicting performance default remains enabled alongside schedutil"
+            exit 1
+          fi
+          if ! grep -qx 'CONFIG_DEFAULT_DEADLINE=y' out/.config || ! grep -qx 'CONFIG_DEFAULT_IOSCHED="deadline"' out/.config; then
+            echo "::error::Deadline default I/O scheduler was not selected in the final config"
+            exit 1
+          fi
+          for required in CONFIG_IOSCHED_DEADLINE CONFIG_BLK_WBT; do
+            if ! grep -qx "${required}=y" out/.config; then
+              echo "::error::Required legacy Deadline/writeback setting ${required}=y is absent from the final config"
+              exit 1
+            fi
+          done
+          if [ "$KERNEL_REPO" = "https://github.com/Nihal-live/Erabous_Kernel.git" ]; then
+            if ! grep -qx 'CONFIG_BLK_WBT_SQ=y' out/.config; then
+              echo "::error::Erabous single-queue writeback throttling was not retained"
+              exit 1
+            fi
+            if ! grep -qx 'CONFIG_FAKE_UNAME_5_15=y' out/.config; then
+              echo "::error::Expected Erabous fake uname configuration is absent"
+              exit 1
+            fi
+          fi
+          echo "Verified: schedutil CPU default, Deadline scheduler default, Erabous UFS-specific scheduler profile, writeback throttling, and configured uname spoof"
+          for required in CONFIG_EROFS_FS CONFIG_EROFS_FS_ZIP CONFIG_RD_GZIP CONFIG_RD_BZIP2 CONFIG_RD_LZMA CONFIG_RD_XZ CONFIG_RD_LZO CONFIG_RD_LZ4; do
+            if ! grep -qx "${required}=y" out/.config; then
+              echo "::error::Required recovery filesystem/ramdisk compression option ${required}=y is absent from the final config"
+              exit 1
+            fi
+          done
+          if grep -Eq '^CONFIG_KSU(_[A-Z0-9_]+)?=(y|m)$' out/.config; then
+            echo "::error::KernelSU/root unexpectedly remains enabled in the recovery kernel config"
+            grep -E '^CONFIG_KSU(_[A-Z0-9_]+)?=' out/.config
+            exit 1
+          fi
+          echo "Verified: KernelSU and KernelSU root integration are disabled for recovery"
+          # Report the requested tuning options without making unrelated
+          # scheduler/governor options a hard compatibility requirement.
+          grep -E '^(CONFIG_HZ_300|CONFIG_IOSCHED_DEADLINE|CONFIG_DEFAULT_DEADLINE|CONFIG_DEFAULT_IOSCHED=|CONFIG_CPU_FREQ_GOV_(SCHEDUTIL|PERFORMANCE)|CONFIG_CPU_FREQ_DEFAULT_GOV_(SCHEDUTIL|PERFORMANCE)|CONFIG_FAKE_UNAME_5_15|CONFIG_BLK_WBT(_SQ)?|CONFIG_BLK_DEV_THROTTLING)=' out/.config || true
+        }
+        configure_recovery_features
+
+        show_kernel_failure_context() {
+          local errors
+          errors=$(grep -nE 'fatal error:|error:|undefined reference|No rule to make target|Error [0-9]+' "${GITHUB_WORKSPACE}/kernel_build.log" | tail -n 60 || true)
+          tail_context=$(tail -n 45 "${GITHUB_WORKSPACE}/kernel_build.log" || true)
+          echo "===== compiler failure excerpt ====="
+          printf '%s\n' "$errors"
+          # Check-run annotations can be queried even when the Actions log
+          # archive endpoint is unavailable.
+          while IFS= read -r line; do
+            [ -n "$line" ] && echo "::error title=Kernel compiler diagnostic::$line"
+          done <<< "$errors"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            { echo '### Kernel compiler errors'; echo '```text'; printf '%s\n' "$errors"; echo '```'; echo '### Kernel build tail'; echo '```text'; printf '%s\n' "$tail_context"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        }
+
+        # cross-binutils on ubuntu-22.04 predates DWARF5: clang's default
+        # debug-info format trips "Unrecognized form: 0x22/0x23" warnings
+        # from objdump on every object file (via recordmcount), which can
+        # flood the step log past GitHub's limit. Force DWARF4 instead.
+        ./scripts/config --file out/.config \
+          --enable DEBUG_INFO_DWARF4 --disable DEBUG_INFO_DWARF5 2>/dev/null || true
+        make O=out ARCH=arm64 olddefconfig
+
+        if [ "$KERNEL_REPO" = "https://github.com/Nihal-live/Erabous_Kernel.git" ]; then
+          # Erabous uses Clang ThinLTO/Polly and requires LLVM binutils too.
+          # In particular, linking vDSO bitcode with distro GNU ld fails;
+          # mirror the toolchain arguments used by Erabous's own build script.
+          ERABOUS_MAKE_ARGS=(
+            O=out ARCH=arm64 LLVM=1 LLVM_IAS=1
+            CC="$CCACHE_BIN_DIR/clang"
+            HOSTCC="$CCACHE_BIN_DIR/clang"
+            HOSTCXX="$NEUTRON_DIR/bin/clang++"
+            CLANG_TRIPLE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-gnu-
+            LD="$NEUTRON_DIR/bin/ld.lld"
+            AR="$NEUTRON_DIR/bin/llvm-ar"
+            NM="$NEUTRON_DIR/bin/llvm-nm"
+            OBJCOPY="$NEUTRON_DIR/bin/llvm-objcopy"
+            OBJDUMP="$NEUTRON_DIR/bin/llvm-objdump"
+            READELF="$NEUTRON_DIR/bin/llvm-readelf"
+            STRIP="$NEUTRON_DIR/bin/llvm-strip"
+            OBJSIZE="$NEUTRON_DIR/bin/llvm-size"
+            CONFIG_NO_ERROR_ON_MISMATCH=y
+          )
+          if make "${ERABOUS_MAKE_ARGS[@]}" -j"$(nproc)" Image.gz-dtb; then
+            echo "toolchain: Neutron LLVM (Clang + LLD + LLVM binutils)"
+          else
+            show_kernel_failure_context
+            echo "::error::Erabous LLVM/LLD kernel build failed; see compiler annotations above"
+            exit 1
+          fi
+        elif make O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+             CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image.gz-dtb; then
+          echo "toolchain: clang"
+        else
+          echo "::warning::clang build failed -> retrying with gcc (clean output dir)"
+          show_kernel_failure_context
+          rm -rf out
+          make O=out ARCH=arm64 "$KERNEL_DEFCONFIG"
+          configure_recovery_features
+          ./scripts/config --file out/.config \
+            --enable DEBUG_INFO_DWARF4 --disable DEBUG_INFO_DWARF5 2>/dev/null || true
+          make O=out ARCH=arm64 olddefconfig
+          if make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image.gz-dtb; then
+            echo "toolchain: gcc"
+          else
+            show_kernel_failure_context
+            exit 1
+          fi
+        fi
+
+        K="out/arch/arm64/boot/Image.gz-dtb"
+        [ -f "$K" ] || { echo "::error::Image.gz-dtb was not produced"; exit 1; }
+        mkdir -p "${GITHUB_WORKSPACE}/kernel_out/dtbs"
+        cp -v "$K" "${GITHUB_WORKSPACE}/kernel_out/"
+        find out/arch/arm64/boot/dts -name '*atoll*.dtb' -exec cp -v {} "${GITHUB_WORKSPACE}/kernel_out/dtbs/" \; 2>/dev/null || true
+
+        # kernel version string (read from the gz stream)
+        python3 - <<'PYEOF'
+        import zlib, re, os
+        p = os.path.join(os.environ['GITHUB_WORKSPACE'], 'kernel_out', 'Image.gz-dtb')
+        data = open(p, 'rb').read()
+        idx = data.find(b'\x1f\x8b\x08')
+        out = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[idx:])
+        m = re.search(rb'Linux version [^\x00]{0,140}', out)
+        line = m.group(0).decode(errors='replace') if m else 'version not found'
+        print('BUILT:', line)
+        summary = os.environ.get('GITHUB_STEP_SUMMARY')
+        if summary:
+            with open(summary, 'a') as f:
+                f.write(f"### Kernel build\n- **Repo/branch:** {os.environ['KERNEL_REPO']} @ {os.environ['KERNEL_BRANCH']}\n- **Version:** `{line}`\n")
+        PYEOF
+
+        cat > "${GITHUB_WORKSPACE}/kernel_out/WHERE-TO-PUT.txt" <<'WHEOF'
+        Built Image.gz-dtb for miatoll (Imperial-X base + patches).
+
+        MANUAL INSTALL (kernel-only mode):
+          1. Copy Image.gz-dtb into device/xiaomi/miatoll/prebuilt/fbev2/
+             (replace the file; keep that folder's dtbo.img and dtbs/ as they are)
+          2. Commit + push your device tree, then run this workflow with
+             BUILD_MODE = recovery-only.
+          Or: upload this zip to the workflow repo and run with
+             KERNEL_ZIP = <path to this zip>, KERNEL_VARIANT = fbev2,
+             BUILD_MODE = recovery-only.
+        WHEOF
+        cd "${GITHUB_WORKSPACE}"
+        zip -qry "kernel-Image.gz-dtb-${{ github.run_id }}.zip" kernel_out
+        echo "=== kernel artifact ready ==="
+        ls -la "${GITHUB_WORKSPACE}/kernel_out"
+        # The full recovery manifest needs the same runner disk. Kernel object
+        # files are disposable after the Image and dtbs are copied/artifacted;
+        # retaining this large O=out tree caused the runner to run out of disk.
+        du -sh "${GITHUB_WORKSPACE}/kernel_src" 2>/dev/null || true
+        rm -rf "${GITHUB_WORKSPACE}/kernel_src"
+        df -h "${GITHUB_WORKSPACE}"
+
+    - name: 💾 Save Erabous Neutron Clang cache
+      if: success() && inputs.KERNEL_REPO == 'https://github.com/Nihal-live/Erabous_Kernel.git'
+      uses: actions/cache/save@v6
+      with:
+        path: /home/runner/neutron-clang
+        key: neutron-clang-${{ runner.os }}-06092026
+
+    - name: 🧹 Free kernel-only Neutron toolchain space
+      if: always() && inputs.KERNEL_REPO == 'https://github.com/Nihal-live/Erabous_Kernel.git'
+      run: |
+        rm -rf "$NEUTRON_DIR"
+        df -h "$GITHUB_WORKSPACE"
+
+    - name: 📁 Ensure kernel ccache dir exists
+      # Belt-and-suspenders: guarantee the path exists even if the build
+      # step died before ccache itself ever created it, so the cache/save
+      # action below never hits a "path does not exist" validation failure
+      # (the exact thing that made every "Cache save failed" warning fire).
+      if: always() && true
+      run: mkdir -p "$KERNEL_CCACHE_DIR"
+
+    - name: 💾 Save kernel ccache
+      if: always() && true
+      uses: actions/cache/save@v6
+      with:
+        path: /home/runner/.ccache-kernel
+        key: kernel-ccache-${{ inputs.DEVICE_NAME }}-${{ env.KERNEL_CACHE_FLAVOR }}-${{ inputs.KERNEL_BRANCH }}-${{ github.run_id }}
+
+    - name: 📊 Kernel ccache stats
+      if: always() && true
+      run: CCACHE_DIR="$KERNEL_CCACHE_DIR" ccache -s
+
+    - name: 🚨 Upload kernel failure diagnostics
+      if: failure() && true
+      uses: actions/upload-artifact@v7
+      with:
+        name: kernel-failure-diagnostics-${{ github.run_id }}
+        path: |
+          kernel_build.log
+        if-no-files-found: warn
+
+    - name: 📦 Upload kernel outputs for recovery job
+      if: success()
+      uses: actions/upload-artifact@v7
+      with:
+        name: kernel-output-${{ github.run_id }}
+        path: |
+          kernel_out/
+          kernel-Image.gz-dtb-*.zip
+          kernel_build.log
+        if-no-files-found: error
+        retention-days: 1
+

@@ -1,0 +1,151 @@
+name: Build AERA Recovery (miatoll)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fbe_variant:
+        description: Match this to the encryption used by the installed ROM
+        type: choice
+        required: true
+        default: FBEv2
+        options:
+          - FBEv1
+          - FBEv2
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: aera-miatoll-${{ github.ref }}-${{ inputs.fbe_variant }}
+  cancel-in-progress: false
+
+jobs:
+  erabous-kernel:
+    name: Build Erabous kernel (FBEv2)
+    if: inputs.fbe_variant == 'FBEv2'
+    uses: ./.github/workflows/erabous-kernel.yml
+    with:
+      BUILD_MODE: kernel-only
+      DEVICE_NAME: miatoll
+      KERNEL_REPO: https://github.com/Nihal-live/Erabous_Kernel.git
+      KERNEL_BRANCH: main
+      KERNEL_VARIANT: fbev2
+
+  aera-recovery:
+    name: Sync AERA 16 and build recovery
+    needs: [erabous-kernel]
+    if: ${{ always() && (needs.erabous-kernel.result == 'success' || needs.erabous-kernel.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      AERA_BUILD_DEVICE: miatoll
+      MIATOLL_FBE_VARIANT: ${{ inputs.fbe_variant }}
+      ALLOW_MISSING_DEPENDENCIES: 'true'
+      LC_ALL: C
+    steps:
+      - name: Check out this device tree
+        uses: actions/checkout@v4
+        with:
+          path: device-tree
+          ref: ${{ github.ref_name }}
+
+      - name: Free disposable runner storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          for d in /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                   /usr/local/share/boost /usr/share/swift /usr/local/lib/node_modules \
+                   /usr/local/share/chromium /home/runner/.cache /home/runner/.npm \
+                   /home/runner/.gradle; do
+            sudo rm -rf "$d" &
+          done
+          wait
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+          df -h /
+          free -h
+
+      - name: Install repo launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod 0755 /usr/local/bin/repo
+          repo --version
+
+      - name: Sync AERA Android 16 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p AERA_16.0
+          cd AERA_16.0
+          repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
+          repo sync -c --force-sync --no-clone-bundle --no-tags -j4
+
+      - name: Add miatoll device tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p AERA_16.0/device/xiaomi/miatoll
+          cp -a device-tree/. AERA_16.0/device/xiaomi/miatoll/
+          rm -rf AERA_16.0/device/xiaomi/miatoll/.git
+
+      - name: Stage Erabous kernel for FBEv2
+        if: inputs.fbe_variant == 'FBEv2'
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-output-${{ github.run_id }}
+          path: ${{ runner.temp }}/erabous-kernel
+
+      - name: Install matching Erabous prebuilt
+        if: inputs.fbe_variant == 'FBEv2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/erabous-kernel/kernel_out/Image.gz-dtb"
+          dst="AERA_16.0/device/xiaomi/miatoll/prebuilt/fbev2/Image.gz-dtb"
+          test -s "$src"
+          test -s "$(dirname "$dst")/dtbo.img"
+          test -s "$(dirname "$dst")/dtbs/cust-atoll-ab.dtb"
+          cp -fv "$src" "$dst"
+          sha256sum "$src" "$dst"
+
+      - name: Build AERA Recovery
+        shell: bash
+        working-directory: AERA_16.0
+        run: |
+          set -Eeuo pipefail
+          export AERA_BUILD_DEVICE=miatoll
+          export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          source device/xiaomi/miatoll/vendorsetup.sh
+          source build/envsetup.sh
+          lunch twrp_miatoll-bp2a-eng
+          mka adbd recoveryimage -j4
+          mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
+          find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
+          find "$GITHUB_WORKSPACE/aera-artifacts" -maxdepth 1 -type f -name '*.img' -print -quit | grep -q . || {
+            echo "No non-empty AERA image produced" >&2
+            exit 1
+          }
+          while IFS= read -r image; do
+            size=$(stat -c '%s' "$image")
+            echo "$(basename "$image"): $size bytes"
+            if (( size > 134217728 )); then
+              echo "Recovery image exceeds the configured 128 MiB partition budget" >&2
+              exit 1
+            fi
+          done < <(find "$GITHUB_WORKSPACE/aera-artifacts" -maxdepth 1 -type f -name '*.img' -print)
+
+      - name: Upload AERA recovery images and build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AERA-miatoll-${{ inputs.fbe_variant }}-${{ github.run_id }}
+          path: |
+            aera-artifacts/*.img
+            AERA_16.0/build.log
+          if-no-files-found: warn
+          retention-days: 14
