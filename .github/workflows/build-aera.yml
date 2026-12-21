@@ -44,11 +44,12 @@ jobs:
       ALLOW_MISSING_DEPENDENCIES: 'true'
       LC_ALL: C
     steps:
-      - name: Check out this device tree
+      - name: Check out the miatoll device tree
         uses: actions/checkout@v4
         with:
+          repository: Nihal-live/ofox_device_miatoll
+          ref: aera-16.0
           path: device-tree
-          ref: ${{ github.ref_name }}
 
       - name: Free disposable runner storage
         shell: bash
