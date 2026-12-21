@@ -12,6 +12,8 @@
 # Writes (WCNSS_qcom_cfg.ini, wlan_mac.bin) go to a tmpfs upperdir so the
 # recovery-only config is writable without modifying the installed image.
 
+umask 022
+
 BASE=/tmp/aera-vendor
 RAMDISK=$BASE/ramdisk
 IMAGE=$BASE/image
@@ -22,6 +24,7 @@ LOG=$BASE/log
 ENTRIES=$BASE/entries
 READY=$BASE/ramdisk_ready
 SETUP_OK=$BASE/setup_ok
+MAC_OK=$BASE/wlan_cfg_ok
 RADIO_WAS_UP=$BASE/radio_was_up
 
 log() {
@@ -145,6 +148,9 @@ mount_entry() {
         fi
 
         mkdir -p "$dst" "$UPPER/$name" "$WORK/$name"
+        # The merged directory takes the upperdir's mode. Non-root services
+        # (system, wifi, oem_2906) cannot exec from it unless it is traversable.
+        chmod 0755 "$UPPER/$name" "$WORK/$name"
         if mount -t overlay overlay \
             -o "lowerdir=$lower,upperdir=$UPPER/$name,workdir=$WORK/$name" \
             "$dst"; then
@@ -280,10 +286,32 @@ ensure_devices() {
     return 0
 }
 
+# AERA writes wlan_mac.bin into the ramdisk /vendor at startup but can only
+# enable it in the installed driver config once that config is visible.
+prepare_wlan_cfg() {
+    [ -f "$MAC_OK" ] && return 0
+    [ -f "$SETUP_OK" ] || return 1
+    for f in /vendor/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini /vendor/etc/wifi/WCNSS_qcom_cfg.ini; do
+        [ -f "$f" ] || continue
+        grep -q '^read_mac_addr_from_mac_file=1' "$f" && continue
+        sed -i '/^read_mac_addr_from_mac_file/d' "$f" || {
+            log "cannot update $f"
+            continue
+        }
+        if grep -q '^END' "$f"; then
+            sed -i 's/^END/read_mac_addr_from_mac_file=1\nEND/' "$f"
+        else
+            echo "read_mac_addr_from_mac_file=1" >>"$f"
+        fi
+    done
+    touch "$MAC_OK"
+}
+
 ensure_all() {
     mkdir -p /tmp/recovery /tmp/recovery/sockets
     chmod 0777 /tmp/recovery /tmp/recovery/sockets 2>/dev/null
     setup_vendor || true
+    prepare_wlan_cfg || true
     ensure_modem || true
     ensure_persist || true
     ensure_devices || true
@@ -353,7 +381,7 @@ teardown_all() {
     fi
 
     if [ "$busy" = "0" ]; then
-        rm -f "$ENTRIES" "$SETUP_OK"
+        rm -f "$ENTRIES" "$SETUP_OK" "$MAC_OK"
         return 0
     fi
     log "teardown still busy"

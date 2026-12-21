@@ -1,15 +1,16 @@
 #!/system/bin/sh
-# Dual-LED torch bridge for miatoll's PM6150L flash driver.
+# Torch bridge for miatoll's PM6150L flash driver.
 # AERA writes to /tmp/flashlight/brightness; this script drives the real
-# torch nodes and the LED switch in the order required by qpnp-flash-v2.
+# torch node and the LED switch in the order required by qpnp-flash-v2.
+# Only LED0 is wired: driving torch_1 trips "led short/open fault" in the
+# driver and the light cuts out, so it is never enabled.
 
 DIR="/tmp/flashlight"
 STATE_FILE="$DIR/brightness"
 MAX_FILE="$DIR/max_brightness"
 
-SWITCH="/sys/class/leds/led:switch_2/brightness"
+SWITCH="/sys/class/leds/led:switch_0/brightness"
 TORCH_0="/sys/class/leds/led:torch_0/brightness"
-TORCH_1="/sys/class/leds/led:torch_1/brightness"
 
 LAST=""
 
@@ -23,7 +24,6 @@ chmod 666 "$MAX_FILE" "$STATE_FILE"
 
 echo 0 > "$SWITCH"
 echo 0 > "$TORCH_0"
-echo 0 > "$TORCH_1"
 
 while true; do
     STATE=""
@@ -33,7 +33,6 @@ while true; do
         1|[1-9]*)
             if [ "$LAST" != "1" ]; then
                 echo 500 > "$TORCH_0"
-                echo 500 > "$TORCH_1"
                 echo 1 > "$SWITCH"
                 LAST="1"
             fi
@@ -42,7 +41,6 @@ while true; do
             if [ "$LAST" != "0" ]; then
                 echo 0 > "$SWITCH"
                 echo 0 > "$TORCH_0"
-                echo 0 > "$TORCH_1"
                 LAST="0"
             fi
             ;;

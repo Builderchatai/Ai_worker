@@ -86,7 +86,7 @@ jobs:
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
           repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
 
-      - name: Skip full /data tree scan at boot
+      - name: Patch recovery source (boot scan, MTP open)
         shell: bash
         run: |
           set -euo pipefail
@@ -96,8 +96,20 @@ jobs:
           s = open(p).read()
           pat = re.compile(r"(if \(Has_Data_Media\) \{\s*if \(Mount\(Display_Error\)\) \{\s*)Used = backup_exclusions\.Get_Folder_Size\(Mount_Point\);")
           s2, n = pat.subn(r"\1// statfs Used is enough; a full walk of /data costs ~15s at boot", s, count=1)
-          print("patched" if n else "WARNING: pattern not found", p)
+          if not n:
+              raise SystemExit("pattern not found in " + p)
+          print("patched", p)
           open(p, "w").write(s2)
+
+          # MtpDevHandle::start() opens /dev/mtp_usb while the constructor's fd is
+          # still open, so the kernel returns EBUSY and MTP logs a startup failure.
+          p = "AERA_16.0/bootable/recovery/mtp/ffs/MtpDevHandle.cpp"
+          s = open(p).read()
+          old = "\tmFd.reset(TEMP_FAILURE_RETRY(open(mtp_dev_path, O_RDWR)));"
+          if old not in s:
+              raise SystemExit("pattern not found in " + p)
+          open(p, "w").write(s.replace(old, "\tmFd.reset();\n" + old, 1))
+          print("patched", p)
           PY
 
       - name: Add miatoll device tree
