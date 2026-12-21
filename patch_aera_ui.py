@@ -98,8 +98,6 @@ def patch_engine():
     print("patched", ENGINE)
 
 
-patch_gpu()
-patch_engine()
 
 
 def patch_gpu_candidates():
@@ -194,4 +192,33 @@ def patch_gpu_candidates():
     open(ENGINE, "w").write(s.replace(old, new, 1))
     print("patched", ENGINE)
 
+
+
+def patch_plugin_errors():
+    """Name the actual user action when a package is damaged.
+
+    A truncated/resumed download keeps the .aerap size but corrupts the inner
+    deflate stream, so extraction fails before the hash check and the user
+    only saw "Could not extract the plugin package." without a hint.
+    """
+    p = "AERA_16.0/bootable/recovery/aeraui/features/plugins/plugin_manager.cpp"
+    s = open(p).read()
+    pairs = [
+        ('progress.error = "Could not extract the plugin package.";',
+         'progress.error = "The plugin package is damaged; download it again.";'),
+        ('progress.error = "Plugin payload integrity check failed.";',
+         'progress.error = "Plugin payload integrity check failed (the package is damaged; download it again).";'),
+        ('error = "The selected .aerap file is not a valid package.";',
+         'error = "The selected .aerap file is damaged (bad archive); download it again.";'),
+    ]
+    for old, new in pairs:
+        if old not in s:
+            sys.exit("pattern not found in " + p + ": " + old)
+        s = s.replace(old, new, 1)
+    open(p, "w").write(s)
+    print("patched", p)
+
+patch_gpu()
+patch_engine()
 patch_gpu_candidates()
+patch_plugin_errors()
