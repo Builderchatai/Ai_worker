@@ -406,14 +406,22 @@ restore_radio_if_needed() {
 
 case "$1" in
     watch)
+        tick=0
         mkdir -p "$BASE"
         ensure_ramdisk || true
         while :; do
             if is_active; then
-                lock
-                ensure_all
-                restore_radio_if_needed
-                unlock
+                # ensure_all forks dozens of processes; once everything is
+                # mounted only re-check it every ~10s so the UI keeps the CPU.
+                if [ -f "$SETUP_OK" ] && [ -f "$MAC_OK" ] && [ "$tick" -lt 20 ]; then
+                    tick=$((tick + 1))
+                else
+                    tick=0
+                    lock
+                    ensure_all
+                    restore_radio_if_needed
+                    unlock
+                fi
             else
                 lock
                 teardown_all

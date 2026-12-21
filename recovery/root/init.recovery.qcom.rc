@@ -95,6 +95,10 @@ on property:ro.crypto.state=encrypted && property:ro.crypto.type=file
     start wrapped-key
 
 on boot
+    # The UI is software-rendered; at schedutil's low idle clocks it only
+    # manages 5-27 fps. Pin the CPUs to performance for a steady 60 fps.
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor performance
+    write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor performance
     start health-hal-2-1
     start miatoll-flashlight
     chmod 0777 /system/bin/unified-script.sh
