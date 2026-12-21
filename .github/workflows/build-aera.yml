@@ -441,6 +441,23 @@ jobs:
           s = s.replace(old, new, 1)
           open(p, "w").write(s)
           print("patched", p)
+          # Flash-image target list: OrangeFox-style. Only fstab/twrp.flags partitions
+          # with flashimg=1 are offered; drop AERA's extra super logical entries and the
+          # raw "every by-name block device" fallback (abl/xbl/tz/... are not targets).
+          p = "AERA_16.0/bootable/recovery/aeraui/platform/aera_backend.cpp"
+          s = open(p).read()
+          old = '  const auto flashable = RecoveryVolumes("aera_flashimg");\n'
+          new = '  const auto flashable = RecoveryVolumes("flashimg");\n'
+          if old not in s:
+              raise SystemExit("flashimg list pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = "  auto physical = images::PhysicalTargets(blocks, represented);\n"
+          new = "  std::vector<Volume> physical;  // raw by-name fallback disabled (miatoll)\n"
+          if old not in s:
+              raise SystemExit("PhysicalTargets pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
           PY
 
       - name: Add miatoll device tree
