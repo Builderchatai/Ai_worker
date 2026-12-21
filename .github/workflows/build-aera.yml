@@ -527,6 +527,12 @@ jobs:
             echo "::warning::ccache is unavailable; building without it"
           fi
 
+      - name: Patch AERA UI (deferred GPU texture reshape, safe rotation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/patch_aera_ui.py"
+
       - name: Build AERA Recovery
         shell: bash
         working-directory: AERA_16.0
