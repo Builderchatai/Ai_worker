@@ -133,6 +133,17 @@ jobs:
           open(p, "w").write(s.replace(old, new, 1))
           print("patched", p)
 
+          # Partition table dump buried the useful log tail; opt-in only.
+          p = "AERA_16.0/bootable/recovery/twrp.cpp"
+          s = open(p).read()
+          old = "\tPartitionManager.Output_Partition_Logging();\n"
+          new = ("\tif (android::base::GetBoolProperty(\"aera.debug.props\", false))\n"
+                 "\t\tPartitionManager.Output_Partition_Logging();\n")
+          if old not in s:
+              raise SystemExit("partition logging pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
           # Drop debug printf "matches was" emitted on every mount-table line.
           for p in ("AERA_16.0/bootable/recovery/mounts.c",
                     "AERA_16.0/bootable/recovery/mtdutils/mounts.c"):
