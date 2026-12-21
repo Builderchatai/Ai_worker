@@ -87,7 +87,7 @@ jobs:
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
           repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
 
-      - name: Patch recovery source (boot scan, MTP, clean logs)
+      - name: Patch recovery source (boot scan, MTP, clean coloured log, log shortcuts)
         shell: bash
         run: |
           set -euo pipefail
@@ -117,17 +117,17 @@ jobs:
           p = "AERA_16.0/bootable/recovery/twrp.cpp"
           s = open(p).read()
           old = """\tif (crash_counter == 0) {
-\t\tproperty_list(Print_Prop, NULL);
-\t\tprintf("\\n");
-\t} else {
-\t\tprintf("aera.crash_counter=%d\\n", crash_counter);
-\t}"""
+          \t\tproperty_list(Print_Prop, NULL);
+          \t\tprintf("\\n");
+          \t} else {
+          \t\tprintf("aera.crash_counter=%d\\n", crash_counter);
+          \t}"""
           new = """\tif (crash_counter == 0) {
-\t\tif (android::base::GetBoolProperty("aera.debug.props", false))
-\t\t\tproperty_list(Print_Prop, NULL);
-\t} else {
-\t\tprintf("aera.crash_counter=%d\\n", crash_counter);
-\t}"""
+          \t\tif (android::base::GetBoolProperty("aera.debug.props", false))
+          \t\t\tproperty_list(Print_Prop, NULL);
+          \t} else {
+          \t\tprintf("aera.crash_counter=%d\\n", crash_counter);
+          \t}"""
           if old not in s:
               raise SystemExit("property dump pattern not found in " + p)
           open(p, "w").write(s.replace(old, new, 1))
@@ -138,8 +138,8 @@ jobs:
                     "AERA_16.0/bootable/recovery/mtdutils/mounts.c"):
               s = open(p).read()
               old = """        } else {
-printf("matches was %d on <<%.40s>>\\n", matches, bufp);
-        }"""
+          printf("matches was %d on <<%.40s>>\\n", matches, bufp);
+                  }"""
               if old not in s:
                   raise SystemExit("mounts debug pattern not found in " + p)
               open(p, "w").write(s.replace(old, "        }", 1))
@@ -151,10 +151,10 @@ printf("matches was %d on <<%.40s>>\\n", matches, bufp);
           s = open(p).read()
           for old in (
               """      LOGINFO("TWFunc::Set_Brightness: Setting brightness control to %s\\n",
-\t      brightness_value.c_str());\n""",
+          \t      brightness_value.c_str());\n""",
               """\t  LOGINFO
-\t    ("TWFunc::Set_Brightness: Setting secondary brightness control to %s\\n",
-\t     brightness_value.c_str());\n""",
+          \t    ("TWFunc::Set_Brightness: Setting secondary brightness control to %s\\n",
+          \t     brightness_value.c_str());\n""",
           ):
               if old not in s:
                   raise SystemExit("brightness log pattern not found in " + p)
@@ -171,41 +171,245 @@ printf("matches was %d on <<%.40s>>\\n", matches, bufp);
           open(p, "w").write(s.replace(old, "", 1))
           print("patched", p)
 
-          # Viewer-side filter as a safety net for any remaining noisy lines.
+          # Viewer-side: filter remaining noisy lines, render the log with OrangeFox-like
+          # colours and larger text, one label per line so each line can have its colour.
           p = "AERA_16.0/bootable/recovery/aeraui/components/ui_components.hpp"
           s = open(p).read()
           old = """  if (start > 0) {
-    const auto line = result.find('\\n');
-    if (line != std::string::npos) result.erase(0, line + 1);
-  }
-  return result.empty() ? "No output yet." : result;
-}"""
+              const auto line = result.find('\\n');
+              if (line != std::string::npos) result.erase(0, line + 1);
+            }
+            return result.empty() ? "No output yet." : result;
+          }"""
           new = """  if (start > 0) {
-    const auto line = result.find('\\n');
-    if (line != std::string::npos) result.erase(0, line + 1);
-  }
-  std::string filtered;
-  filtered.reserve(result.size());
-  size_t pos = 0;
-  while (pos < result.size()) {
-    size_t end = result.find('\\n', pos);
-    if (end == std::string::npos) end = result.size();
-    const std::string line = result.substr(pos, end - pos);
-    const bool noisy =
-        line.find("TWFunc::Set_Brightness:") != std::string::npos ||
-        line.find("matches was ") != std::string::npos ||
-        line.find("AERA: saved preferences to shared storage.") != std::string::npos;
-    if (!noisy) {
-      filtered += line;
-      filtered += '\\n';
-    }
-    pos = end + (end < result.size() ? 1 : 0);
-  }
-  return filtered.empty() ? "No output yet." : filtered;
-}"""
+              const auto line = result.find('\\n');
+              if (line != std::string::npos) result.erase(0, line + 1);
+            }
+            std::string filtered;
+            filtered.reserve(result.size());
+            size_t pos = 0;
+            while (pos < result.size()) {
+              size_t end = result.find('\\n', pos);
+              if (end == std::string::npos) end = result.size();
+              const std::string line = result.substr(pos, end - pos);
+              const bool noisy =
+                  line.find("TWFunc::Set_Brightness:") != std::string::npos ||
+                  line.find("matches was ") != std::string::npos ||
+                  line.find("AERA: saved preferences to shared storage.") != std::string::npos;
+              if (!noisy) {
+                filtered += line;
+                filtered += '\\n';
+              }
+              pos = end + (end < result.size() ? 1 : 0);
+            }
+            return filtered.empty() ? "No output yet." : filtered;
+          }
+
+          inline lv_color_t RecoveryLogLineColor(const std::string &line) {
+            if (line.rfind("E:", 0) == 0 ||
+                line.find("FAILED") != std::string::npos ||
+                line.find("failed") != std::string::npos ||
+                line.find("Error") != std::string::npos ||
+                line.find("error") != std::string::npos ||
+                line.find("Unable") != std::string::npos ||
+                line.find("cannot") != std::string::npos)
+              return kRed;
+            if (line.rfind("W:", 0) == 0 ||
+                line.find("warning") != std::string::npos ||
+                line.find("Warning") != std::string::npos)
+              return kAmber;
+            if (line == "Done!" || line.rfind("Process ended with no errors", 0) == 0 ||
+                line.find("Process ended with no errors") != std::string::npos)
+              return kGreen;
+            if (line.rfind("I:", 0) == 0) return kGreen;
+            if (line.rfind("D:", 0) == 0) return kMuted;
+            return kMutedStrong;
+          }
+
+          inline void BuildRecoveryLogView(lv_obj_t *container) {
+            if (container == nullptr) return;
+            lv_obj_clean(container);
+            lv_obj_add_flag(container, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_style_pad_row(container, 8, 0);
+            lv_obj_set_style_pad_bottom(container, 32, 0);
+            const std::string text = ReadLog();
+            size_t pos = 0;
+            while (pos < text.size()) {
+              size_t end = text.find('\\n', pos);
+              if (end == std::string::npos) end = text.size();
+              const std::string line = text.substr(pos, end - pos);
+              if (!line.empty()) {
+                auto *label = lv_label_create(container);
+                lv_label_set_text(label, line.c_str());
+                lv_obj_set_style_text_font(label, UiFont(&lv_font_montserrat_32), 0);
+                lv_obj_set_style_text_color(label, RecoveryLogLineColor(line), 0);
+                lv_obj_set_width(label, LV_PCT(100));
+                lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+              }
+              pos = end + (end < text.size() ? 1 : 0);
+            }
+          }"""
           if old not in s:
               raise SystemExit("ReadLog pattern not found in " + p)
           open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
+          # Tools -> Recovery log: use the coloured, larger-text log view.
+          p = "AERA_16.0/bootable/recovery/aeraui/scenes/tool_scene.cpp"
+          s = open(p).read()
+          old = """  auto *text = Label(state->list, ReadLog().c_str(), &lv_font_montserrat_24, kMutedStrong);
+            lv_obj_set_width(text, PageWidth(state->screen) - 42);
+            auto *refresh = Button(state->screen, "Refresh", [state, text] {
+              i18n::BindLabel(text, ReadLog().c_str());
+              lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
+            });"""
+          new = """  lv_obj_set_style_pad_right(state->list, 16, 0);
+            BuildRecoveryLogView(state->list);
+            lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
+            auto *refresh = Button(state->screen, "Refresh", [state] {
+              BuildRecoveryLogView(state->list);
+              lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
+            });"""
+          if old not in s:
+              raise SystemExit("tool_scene log pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
+          # Operation result -> technical details: same coloured, larger-text log view.
+          p = "AERA_16.0/bootable/recovery/aeraui/scenes/operation_scene.cpp"
+          s = open(p).read()
+          old = """  auto *log = Label(area, ReadLog().c_str(), &lv_font_montserrat_24, kMutedStrong);
+            lv_obj_set_width(log, landscape ? 2010 : sheet_width - 192);
+            lv_obj_set_style_text_line_space(log, 8, 0);"""
+          new = """  BuildRecoveryLogView(area);"""
+          if old not in s:
+              raise SystemExit("operation_scene log pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
+          # Home: direct Recovery log tile next to Terminal, like OrangeFox's main menu.
+          p = "AERA_16.0/bootable/recovery/aeraui/scenes/launcher_scene.cpp"
+          s = open(p).read()
+          old = """    AppCard(screen, 64, 356, 976, LV_SYMBOL_DIRECTORY, "Files",
+                      "Browse storage, preview images and install ZIPs.", kAccent,
+                      [=] { callback(Action::kFiles, context); }, false, false, false, themed_art::Kind::Files);
+              auto *store = AppCard(screen, 1072, 356, 976, LV_SYMBOL_DOWNLOAD, "Plugin Manager",
+                      "Discover and install signed AERA extensions.", kAccent,
+                      [=] { callback(Action::kPlugins, context); }, false, false, false, themed_art::Kind::Packages);
+              if (!updates.empty()) MarkUpdateAvailable(store);
+              AppCard(screen, 2080, 356, 976, LV_SYMBOL_EDIT, "Terminal",
+                      "A real recovery shell built into AERA.", kAccent,
+                      [=] { callback(Action::kTerminal, context); }, false, true);"""
+          new = """    const int card_width = (lv_obj_get_width(screen) - 128 - 3 * 32) / 4;
+              AppCard(screen, 64, 356, card_width, LV_SYMBOL_DIRECTORY, "Files",
+                      "Browse storage, preview images and install ZIPs.", kAccent,
+                      [=] { callback(Action::kFiles, context); }, false, false, false, themed_art::Kind::Files);
+              auto *store = AppCard(screen, 64 + card_width + 32, 356, card_width, LV_SYMBOL_DOWNLOAD, "Plugin Manager",
+                      "Discover and install signed AERA extensions.", kAccent,
+                      [=] { callback(Action::kPlugins, context); }, false, false, false, themed_art::Kind::Packages);
+              if (!updates.empty()) MarkUpdateAvailable(store);
+              AppCard(screen, 64 + 2 * (card_width + 32), 356, card_width, LV_SYMBOL_EDIT, "Terminal",
+                      "A real recovery shell built into AERA.", kAccent,
+                      [=] { callback(Action::kTerminal, context); }, false, true);
+              AppCard(screen, 64 + 3 * (card_width + 32), 356, card_width, LV_SYMBOL_LIST, "Recovery log",
+                      "Read output and troubleshoot operations.", kAccent,
+                      [=] { callback(Action::kLogs, context); }, false, false, false, themed_art::Kind::Tools);"""
+          if old not in s:
+              raise SystemExit("launcher landscape home pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """  auto *terminal = AppCard(screen, 64, 884, page_width, LV_SYMBOL_EDIT, "Terminal",
+                                     "Run recovery commands in the built-in AERA shell.",
+                                     kAccent, [=] { callback(Action::kTerminal, context); },
+                                     false, true);
+            AnimateEnter(files, 20, 14);
+            AnimateEnter(store, 55, 14);
+            AnimateEnter(terminal, 80, 14);"""
+          new = """  auto *terminal = AppCard(screen, 64, 884, app_card_width, LV_SYMBOL_EDIT, "Terminal",
+                                     "Run recovery commands in the built-in AERA shell.",
+                                     kAccent, [=] { callback(Action::kTerminal, context); },
+                                     false, true);
+            auto *log_card = AppCard(screen, 64 + app_card_width + 40, 884, app_card_width, LV_SYMBOL_LIST,
+                                     "Recovery log", "Read output and troubleshoot operations.",
+                                     kAccent, [=] { callback(Action::kLogs, context); },
+                                     false, false, false, themed_art::Kind::Tools);
+            AnimateEnter(files, 20, 14);
+            AnimateEnter(store, 55, 14);
+            AnimateEnter(terminal, 80, 14);
+            AnimateEnter(log_card, 80, 14);"""
+          if old not in s:
+              raise SystemExit("launcher portrait home pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
+          # Status-bar pull-down: quick Recovery log tile on every screen.
+          p = "AERA_16.0/bootable/recovery/aeraui/core/status_bar.cpp"
+          s = open(p).read()
+          old = "  lv_obj_t *shade_logcat = nullptr;\n  lv_obj_t *shade_logcat_detail = nullptr;\n"
+          new = "  lv_obj_t *shade_logcat = nullptr;\n  lv_obj_t *shade_logcat_detail = nullptr;\n  lv_obj_t *shade_recoverylog = nullptr;\n  lv_obj_t *shade_recoverylog_detail = nullptr;\n"
+          if old not in s:
+              raise SystemExit("status struct pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """    state->shade_logcat = nullptr;
+              state->shade_logcat_detail = nullptr;
+          """
+          new = """    state->shade_logcat = nullptr;
+              state->shade_logcat_detail = nullptr;
+              state->shade_recoverylog = nullptr;
+              state->shade_recoverylog_detail = nullptr;
+          """
+          if old not in s:
+              raise SystemExit("status clear pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """  } else if (target == state->shade_logcat) {
+              RecoveryToggleDiagnosticLogging();
+            } else if (target == state->shade_reboot) {"""
+          new = """  } else if (target == state->shade_logcat) {
+              RecoveryToggleDiagnosticLogging();
+            } else if (target == state->shade_recoverylog) {
+              state->callback(Action::kLogs, state->context);
+              return;
+            } else if (target == state->shade_reboot) {"""
+          if old not in s:
+              raise SystemExit("status click pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """  for (auto **tile : {&state->shade_wifi, &state->shade_mobile, &state->shade_rotation,
+                &state->shade_flashlight, &state->shade_logcat, &state->shade_recorder,
+                &state->shade_pc, &state->shade_reboot}) {"""
+          new = """  for (auto **tile : {&state->shade_wifi, &state->shade_mobile, &state->shade_rotation,
+                &state->shade_flashlight, &state->shade_logcat, &state->shade_recoverylog,
+                &state->shade_recorder, &state->shade_pc, &state->shade_reboot}) {"""
+          if old not in s:
+              raise SystemExit("status tile delete pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = '  add(&state->shade_logcat, &state->shade_logcat_detail, LV_SYMBOL_FILE, "Logcat");\n'
+          new = '  add(&state->shade_logcat, &state->shade_logcat_detail, LV_SYMBOL_FILE, "Logcat");\n  add(&state->shade_recoverylog, &state->shade_recoverylog_detail, LV_SYMBOL_LIST, "Recovery log");\n'
+          if old not in s:
+              raise SystemExit("status add tile pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """  if (diagnostic.working) lv_obj_add_state(state->shade_logcat, LV_STATE_DISABLED);
+            else lv_obj_remove_state(state->shade_logcat, LV_STATE_DISABLED);
+          """
+          new = """  if (diagnostic.working) lv_obj_add_state(state->shade_logcat, LV_STATE_DISABLED);
+            else lv_obj_remove_state(state->shade_logcat, LV_STATE_DISABLED);
+            if (state->shade_recoverylog) {
+              i18n::BindLabel(state->shade_recoverylog_detail, "View");
+              StyleTile(state->shade_recoverylog, false);
+            }
+          """
+          if old not in s:
+              raise SystemExit("status refresh pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          old = """  for (auto *detail : {state->shade_wifi_detail, state->shade_mobile_detail, state->shade_rotation_detail,
+                state->shade_flashlight_detail, state->shade_logcat_detail, state->shade_recorder_detail,
+                state->shade_pc_detail, state->shade_reboot_detail}) {"""
+          new = """  for (auto *detail : {state->shade_wifi_detail, state->shade_mobile_detail, state->shade_rotation_detail,
+                state->shade_flashlight_detail, state->shade_logcat_detail, state->shade_recoverylog_detail,
+                state->shade_recorder_detail, state->shade_pc_detail, state->shade_reboot_detail}) {"""
+          if old not in s:
+              raise SystemExit("status fit loop pattern not found in " + p)
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
           print("patched", p)
           PY
 
