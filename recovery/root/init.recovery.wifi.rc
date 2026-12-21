@@ -1,29 +1,44 @@
-# AERA Wi-Fi bring-up for miatoll (atoll, icnss). The WLAN firmware lives in the
-# modem, so the modem partition, persist and the Qualcomm QMI helper daemons
-# from the installed ROM's /vendor are started on demand (sys.aera.wlan.up=1).
+# AERA Wi-Fi bring-up for miatoll (atoll, icnss).
+#
+# The WLAN firmware lives on the modem partition, while the QMI/WLAN daemons,
+# libraries and configs live in the installed ROM's logical /vendor image.
+# AERA mounts and later unmounts /vendor itself during startup, so we expose
+# the installed vendor image as per-entry overlay/bind mounts below the ramdisk
+# /vendor (see system/bin/aera-vendor.sh).  That keeps recovery-only vendor
+# files visible and survives AERA's /vendor unmount.
+
+on early-boot
+    mkdir /tmp/aera-vendor 0755 root root
+    mkdir /tmp/aera-vendor/ramdisk 0755 root root
+    mount rootfs /vendor /tmp/aera-vendor/ramdisk bind
+    start aera-vendor-watch
 
 on boot
-    wait /dev/block/bootdevice/by-name/modem
-    wait /dev/block/bootdevice/by-name/persist
-    mkdir /mnt/vendor 0755 root root
-    mkdir /mnt/vendor/persist 0755 root root
-    mount ext4 /dev/block/bootdevice/by-name/persist /mnt/vendor/persist nosuid nodev ro
-    mount vfat /dev/block/bootdevice/by-name/modem /vendor/firmware_mnt ro
-    symlink /vendor/firmware_mnt /firmware
-    chown wifi wifi /dev/wlan
-    chmod 0660 /dev/wlan
+    chmod 0777 /system/bin/aera-vendor.sh
+    chmod 0777 /system/bin/aera-wlan-bringup.sh
+    chmod 0777 /system/bin/aera-wlan-up.sh
     mkdir /tmp/recovery 0777 root root
     mkdir /tmp/recovery/sockets 0777 root root
 
+# Installed vendor becomes usable after decryption/setup; mount it promptly so
+# Wlan::Init() (called before sys.aera.wlan.up=1) can prepare the MAC config.
+on property:post.decrypt.modules=true
+    start aera-vendor-ensure
+
+on property:post.decrypt.modules=false
+    start aera-vendor-teardown
+
+# Live fastbootd teardown needs Super/dm devices unmapped. Release all vendor
+# mounts (and any radio users of them) before AERA's short settle delay ends.
+on property:sys.usb.config=none
+    start aera-vendor-teardown
+
+on property:ro.aera.fastbootd=1
+    start aera-vendor-teardown
+
 on property:sys.aera.wlan.up=1
     setprop sys.aera.wlan.up 0
-    start aera-qrtr-ns
-    start aera-rmt-storage
-    start aera-pd-mapper
-    start aera-tftp-server
-    start aera-pm-service
-    start aera-cnss-daemon
-    start aera-wlan-driver
+    start aera-wlan-bringup
 
 on property:init.svc.aera-pm-service=running
     start aera-pm-proxy
@@ -32,6 +47,32 @@ on property:wifi.driver.ready=true
     mkdir /tmp/recovery 0777 root root
     mkdir /tmp/recovery/sockets 0777 root root
     start wpa_supplicant
+
+service aera-vendor-watch /system/bin/sh /system/bin/aera-vendor.sh watch
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-vendor-ensure /system/bin/sh /system/bin/aera-vendor.sh ensure
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-vendor-teardown /system/bin/sh /system/bin/aera-vendor.sh teardown
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-wlan-bringup /system/bin/sh /system/bin/aera-wlan-bringup.sh
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
 
 service aera-qrtr-ns /vendor/bin/qrtr-ns -f
     disabled
@@ -44,18 +85,23 @@ service aera-qrtr-ns /vendor/bin/qrtr-ns -f
 service aera-rmt-storage /vendor/bin/rmt_storage
     disabled
     user root
+    group root
+    ioprio rt 0
     setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
     seclabel u:r:recovery:s0
 
 service aera-pd-mapper /vendor/bin/pd-mapper
     disabled
-    user root
+    user system
+    group system
+    capabilities NET_BIND_SERVICE
     setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
     seclabel u:r:recovery:s0
 
 service aera-tftp-server /vendor/bin/tftp_server
     disabled
     user root
+    group root
     setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
     seclabel u:r:recovery:s0
 
@@ -63,6 +109,7 @@ service aera-pm-service /vendor/bin/pm-service
     disabled
     user system
     group system
+    capabilities NET_BIND_SERVICE SYS_BOOT
     ioprio rt 4
     setenv LD_LIBRARY_PATH /vendor/lib64:/system/lib64
     seclabel u:r:recovery:s0
@@ -89,8 +136,10 @@ service aera-wlan-driver /system/bin/sh /system/bin/aera-wlan-up.sh
     group root wifi
     seclabel u:r:recovery:s0
 
-service wpa_supplicant /system/bin/wpa_supplicant -Dnl80211 -iwlan0 -dd -O/tmp/recovery/sockets -c/vendor/etc/wifi/wpa_supplicant.conf
+service wpa_supplicant /vendor/bin/hw/wpa_supplicant -Dnl80211 -iwlan0 -dd -O/tmp/recovery/sockets -c/vendor/etc/wifi/wpa_supplicant.conf
     disabled
-    user root
-    group root wifi inet net_admin
+    user wifi
+    group wifi net_raw net_admin inet
+    capabilities NET_RAW NET_ADMIN
+    setenv LD_LIBRARY_PATH /vendor/lib64:/vendor/lib64/hw:/system/lib64
     seclabel u:r:recovery:s0
