@@ -86,6 +86,20 @@ jobs:
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
           repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
 
+      - name: Skip full /data tree scan at boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          p = "AERA_16.0/bootable/recovery/partition.cpp"
+          s = open(p).read()
+          pat = re.compile(r"(if \(Has_Data_Media\) \{\s*if \(Mount\(Display_Error\)\) \{\s*)Used = backup_exclusions\.Get_Folder_Size\(Mount_Point\);")
+          s2, n = pat.subn(r"\1// statfs Used is enough; a full walk of /data costs ~15s at boot", s, count=1)
+          print("patched" if n else "WARNING: pattern not found", p)
+          open(p, "w").write(s2)
+          PY
+
       - name: Add miatoll device tree
         shell: bash
         run: |

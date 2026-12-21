@@ -22,12 +22,6 @@ on boot
 
 # Installed vendor becomes usable after decryption/setup; mount it promptly so
 # Wlan::Init() (called before sys.aera.wlan.up=1) can prepare the MAC config.
-on property:post.decrypt.modules=true
-    start aera-vendor-ensure
-
-on property:post.decrypt.modules=false
-    start aera-vendor-teardown
-
 # Live fastbootd teardown needs Super/dm devices unmapped. Release all vendor
 # mounts (and any radio users of them) before AERA's short settle delay ends.
 on property:sys.usb.config=none

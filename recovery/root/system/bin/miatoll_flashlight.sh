@@ -32,8 +32,8 @@ while true; do
     case "$STATE" in
         1|[1-9]*)
             if [ "$LAST" != "1" ]; then
-                echo 40 > "$TORCH_0"
-                echo 40 > "$TORCH_1"
+                echo 500 > "$TORCH_0"
+                echo 500 > "$TORCH_1"
                 echo 1 > "$SWITCH"
                 LAST="1"
             fi

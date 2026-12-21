@@ -26,6 +26,9 @@ RADIO_WAS_UP=$BASE/radio_was_up
 
 log() {
     echo "$(date 2>/dev/null +%s) $*" >>"$LOG" 2>/dev/null
+    if [ -d /data/media/0/AERA ]; then
+        echo "$(date 2>/dev/null +%s) $*" >>/data/media/0/AERA/vendor-wlan.log 2>/dev/null
+    fi
 }
 
 lock() {
@@ -358,7 +361,9 @@ teardown_all() {
 }
 
 is_active() {
-    [ "$(getprop post.decrypt.modules)" = "true" ] || return 1
+    # AERA never sets post.decrypt.modules; "active" simply means /data is
+    # mounted (decrypt finished) and we are not entering fastbootd.
+    is_mounted /data || return 1
     [ "$(getprop ro.aera.fastbootd)" != "1" ] || return 1
     [ "$(getprop sys.usb.config)" != "none" ] || return 1
     return 0
