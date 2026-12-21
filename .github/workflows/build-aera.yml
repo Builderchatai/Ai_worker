@@ -452,6 +452,21 @@ jobs:
           cp -fv "$src" "$dst"
           sha256sum "$src" "$dst"
 
+      - name: Mount persistent ccache (Blacksmith sticky disk)
+        uses: useblacksmith/stickydisk@v1
+        with:
+          key: ${{ github.repository }}-aera-miatoll-ccache
+          path: ~/.ccache
+
+      - name: Install ccache
+        shell: bash
+        run: |
+          command -v ccache >/dev/null || sudo apt-get install -y --no-install-recommends ccache
+          mkdir -p ~/.ccache
+          sudo chown -R "$(id -u):$(id -g)" ~/.ccache
+          ccache --max-size=30G
+          ccache -z
+
       - name: Build AERA Recovery
         shell: bash
         working-directory: AERA_16.0
@@ -461,6 +476,9 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(command -v ccache)"
+          export CCACHE_DIR="$HOME/.ccache"
           df -h / /mnt
           set +u
           source device/xiaomi/miatoll/vendorsetup.sh
@@ -468,6 +486,7 @@ jobs:
           lunch twrp_miatoll-bp2a-eng
           mka adbd recoveryimage -j"$(nproc)"
           set -u
+          ccache -s || true
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
           find "$GITHUB_WORKSPACE/aera-artifacts" -maxdepth 1 -type f -name '*.img' -print -quit | grep -q . || {
