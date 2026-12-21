@@ -531,7 +531,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 "$GITHUB_WORKSPACE/patch_aera_ui.py"
+          python3 "$GITHUB_WORKSPACE/device-tree/tools/patch_aera_ui.py"
 
       - name: Build AERA Recovery
         shell: bash
