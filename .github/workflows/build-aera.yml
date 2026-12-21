@@ -500,11 +500,32 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          command -v ccache >/dev/null || sudo apt-get install -y --no-install-recommends ccache
-          mkdir -p ~/.ccache
-          sudo chown -R "$(id -u):$(id -g)" ~/.ccache
-          ccache --max-size=30G
-          ccache -z
+          # The Blacksmith image ships without apt lists, so a bare
+          # "apt-get install ccache" dies with "Unable to locate package"
+          # (exit 100) and the build then ran without ccache. Refresh the
+          # lists first and fall back to the upstream static binary.
+          if ! command -v ccache >/dev/null 2>&1; then
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends ccache || true
+          fi
+          if ! command -v ccache >/dev/null 2>&1; then
+            url="$(curl -fsSL https://api.github.com/repos/ccache/ccache/releases/latest 2>/dev/null \
+              | grep -oE 'https://[^"]*linux-x86_64[^"]*\.tar\.(gz|xz)' | head -n1)"
+            if [ -n "$url" ]; then
+              tmp="$(mktemp -d)"
+              curl -fsSL "$url" -o "$tmp/ccache.tar" && tar -xf "$tmp/ccache.tar" -C "$tmp"
+              sudo install -m 0755 "$(find "$tmp" -type f -name ccache | head -n1)" /usr/local/bin/ccache || true
+            fi
+          fi
+          if command -v ccache >/dev/null 2>&1; then
+            mkdir -p ~/.ccache
+            sudo chown -R "$(id -u):$(id -g)" ~/.ccache || true
+            ccache --max-size=30G || true
+            ccache -z || true
+            ccache --version | head -n1
+          else
+            echo "::warning::ccache is unavailable; building without it"
+          fi
 
       - name: Build AERA Recovery
         shell: bash
