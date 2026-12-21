@@ -78,14 +78,33 @@ jobs:
           sudo chmod 0755 /usr/local/bin/repo
           repo --version
 
+      - name: Mount persistent source tree (Blacksmith sticky disk, optional)
+        continue-on-error: true
+        uses: useblacksmith/stickydisk@v1
+        with:
+          key: ${{ github.repository }}-aera-16-source
+          path: ${{ github.workspace }}/AERA_16.0
+
       - name: Sync AERA Android 16 source
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p AERA_16.0
           cd AERA_16.0
-          repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
-          repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
+          sync_src() {
+            repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1 &&
+            repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
+          }
+          if [ -d .repo ]; then
+            echo "Reusing cached source tree"
+            repo forall -c 'git reset -q --hard && git clean -qfd' || true
+            rm -rf out
+          fi
+          if ! sync_src; then
+            echo "Sync on cached tree failed, retrying from scratch"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            sync_src || exit 1
+          fi
 
       - name: Patch recovery source (boot scan, MTP, clean coloured log, log shortcuts)
         shell: bash
@@ -428,6 +447,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf AERA_16.0/device/xiaomi/miatoll
           mkdir -p AERA_16.0/device/xiaomi/miatoll
           cp -a device-tree/. AERA_16.0/device/xiaomi/miatoll/
           rm -rf AERA_16.0/device/xiaomi/miatoll/.git
@@ -452,13 +472,15 @@ jobs:
           cp -fv "$src" "$dst"
           sha256sum "$src" "$dst"
 
-      - name: Mount persistent ccache (Blacksmith sticky disk)
+      - name: Mount persistent ccache (Blacksmith sticky disk, optional)
+        continue-on-error: true
         uses: useblacksmith/stickydisk@v1
         with:
           key: ${{ github.repository }}-aera-miatoll-ccache
           path: ~/.ccache
 
       - name: Install ccache
+        continue-on-error: true
         shell: bash
         run: |
           command -v ccache >/dev/null || sudo apt-get install -y --no-install-recommends ccache
@@ -476,9 +498,11 @@ jobs:
           export MIATOLL_FBE_VARIANT="${MIATOLL_FBE_VARIANT}"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
-          export USE_CCACHE=1
-          export CCACHE_EXEC="$(command -v ccache)"
-          export CCACHE_DIR="$HOME/.ccache"
+          if command -v ccache >/dev/null 2>&1; then
+            export USE_CCACHE=1
+            export CCACHE_EXEC="$(command -v ccache)"
+            export CCACHE_DIR="$HOME/.ccache"
+          fi
           df -h / /mnt
           set +u
           source device/xiaomi/miatoll/vendorsetup.sh
@@ -486,7 +510,7 @@ jobs:
           lunch twrp_miatoll-bp2a-eng
           mka adbd recoveryimage -j"$(nproc)"
           set -u
-          ccache -s || true
+          command -v ccache >/dev/null 2>&1 && ccache -s || true
           mkdir -p "$GITHUB_WORKSPACE/aera-artifacts"
           find out/target/product/miatoll -maxdepth 1 -type f -name '*.img' -size +0c -exec cp -v {} "$GITHUB_WORKSPACE/aera-artifacts/" \;
           find "$GITHUB_WORKSPACE/aera-artifacts" -maxdepth 1 -type f -name '*.img' -print -quit | grep -q . || {
