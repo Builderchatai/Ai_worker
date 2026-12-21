@@ -100,3 +100,98 @@ def patch_engine():
 
 patch_gpu()
 patch_engine()
+
+
+def patch_gpu_candidates():
+    """Try more EGL/GLES locations and print the outcome into recovery.log.
+
+    /vendor is the normal home of the Adreno blobs, but GPU setup runs from
+    the recovery process before every partition is guaranteed visible. The
+    ramdisk /system/lib64 copy and the generic vendor loader cover those
+    cases. printf() lands in recovery.log; the ALOG lines only go to kmsg.
+    """
+    s = open(GPU).read()
+    if "#include <cstdio>" not in s:
+        s = s.replace("#include <cstring>", "#include <cstdio>\n#include <cstring>", 1)
+    open(GPU, "w").write(s)
+    s = open(GPU).read()
+    old = (
+        '  egl_library_ = dlopen(kEglDriver, RTLD_NOW | RTLD_GLOBAL);\n'
+        '  if (egl_library_ == nullptr) {\n'
+        '    __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+        '                        "Adreno EGL unavailable: %s", dlerror());\n'
+        '    return false;\n'
+        '  }\n'
+        '  gles_library_ = dlopen(kGlesDriver, RTLD_NOW | RTLD_GLOBAL);\n'
+        '  if (gles_library_ == nullptr) {\n'
+        '    __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+        '                        "Adreno GLES unavailable: %s", dlerror());\n'
+        '    Shutdown();\n'
+        '    return false;\n'
+        '  }\n'
+    )
+    new = (
+        '  static const char* kEglCandidates[] = {\n'
+        '      kEglDriver,\n'
+        '      "/system/lib64/egl/libEGL_adreno.so",\n'
+        '      "/vendor/lib64/egl/libEGL.so",\n'
+        '      "/system/lib64/egl/libEGL.so",\n'
+        '  };\n'
+        '  static const char* kGlesCandidates[] = {\n'
+        '      kGlesDriver,\n'
+        '      "/system/lib64/egl/libGLESv2_adreno.so",\n'
+        '      "/vendor/lib64/egl/libGLESv2.so",\n'
+        '      "/system/lib64/egl/libGLESv2.so",\n'
+        '  };\n'
+        '  for (const char* path : kEglCandidates) {\n'
+        '    egl_library_ = dlopen(path, RTLD_NOW | RTLD_GLOBAL);\n'
+        '    if (egl_library_ != nullptr) {\n'
+        '      printf("AeraGpu: EGL loaded from %s\\n", path);\n'
+        '      break;\n'
+        '    }\n'
+        '  }\n'
+        '  if (egl_library_ == nullptr) {\n'
+        '    printf("AeraGpu: no EGL driver found (%s)\\n", dlerror());\n'
+        '    __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+        '                        "Adreno EGL unavailable: %s", dlerror());\n'
+        '    return false;\n'
+        '  }\n'
+        '  for (const char* path : kGlesCandidates) {\n'
+        '    gles_library_ = dlopen(path, RTLD_NOW | RTLD_GLOBAL);\n'
+        '    if (gles_library_ != nullptr) {\n'
+        '      printf("AeraGpu: GLES loaded from %s\\n", path);\n'
+        '      break;\n'
+        '    }\n'
+        '  }\n'
+        '  if (gles_library_ == nullptr) {\n'
+        '    printf("AeraGpu: no GLES driver found (%s)\\n", dlerror());\n'
+        '    __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+        '                        "Adreno GLES unavailable: %s", dlerror());\n'
+        '    Shutdown();\n'
+        '    return false;\n'
+        '  }\n'
+    )
+    if old not in s:
+        sys.exit("EGL/GLES dlopen block not found in " + GPU)
+    open(GPU, "w").write(s.replace(old, new, 1))
+    print("patched", GPU)
+
+    s = open(ENGINE).read()
+    old = ("    gpu_accelerated_ =\n"
+           "        direct_scanout_ &&\n"
+           "        gpu_renderer_.Initialize(physical_width_, physical_height_);\n"
+           "    lv_draw_opengles_set_enabled(gpu_accelerated_);\n")
+    if old not in s:
+        sys.exit("gpu_accelerated_ block not found in " + ENGINE)
+    new = old + (
+        '    printf("AERA-UI: renderer=%s drm=%d gpu=%d physical=%dx%d'
+        ' logical=%dx%d\\n",\n'
+        '           gpu_accelerated_ ? "gpu" : (direct_scanout_ ? "software-drm"'
+        ' : "minui"),\n'
+        '           direct_scanout_, gpu_accelerated_, physical_width_,\n'
+        '           physical_height_, width_, height_);\n'
+    )
+    open(ENGINE, "w").write(s.replace(old, new, 1))
+    print("patched", ENGINE)
+
+patch_gpu_candidates()
