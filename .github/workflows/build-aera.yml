@@ -87,7 +87,7 @@ jobs:
           repo init -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0 --depth=1
           repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(( $(nproc) * 2 ))"
 
-      - name: Patch recovery source (boot scan, MTP open)
+      - name: Patch recovery source (boot scan, MTP, clean logs)
         shell: bash
         run: |
           set -euo pipefail
@@ -110,6 +110,102 @@ jobs:
           if old not in s:
               raise SystemExit("pattern not found in " + p)
           open(p, "w").write(s.replace(old, "\tmFd.reset();\n" + old, 1))
+          print("patched", p)
+
+          # Keep recovery.log clean/orange-fox-like: no full property dump on
+          # every clean boot (opt-in with aera.debug.props=1).
+          p = "AERA_16.0/bootable/recovery/twrp.cpp"
+          s = open(p).read()
+          old = """\tif (crash_counter == 0) {
+\t\tproperty_list(Print_Prop, NULL);
+\t\tprintf("\\n");
+\t} else {
+\t\tprintf("aera.crash_counter=%d\\n", crash_counter);
+\t}"""
+          new = """\tif (crash_counter == 0) {
+\t\tif (android::base::GetBoolProperty("aera.debug.props", false))
+\t\t\tproperty_list(Print_Prop, NULL);
+\t} else {
+\t\tprintf("aera.crash_counter=%d\\n", crash_counter);
+\t}"""
+          if old not in s:
+              raise SystemExit("property dump pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
+          # Drop debug printf "matches was" emitted on every mount-table line.
+          for p in ("AERA_16.0/bootable/recovery/mounts.c",
+                    "AERA_16.0/bootable/recovery/mtdutils/mounts.c"):
+              s = open(p).read()
+              old = """        } else {
+printf("matches was %d on <<%.40s>>\\n", matches, bufp);
+        }"""
+              if old not in s:
+                  raise SystemExit("mounts debug pattern not found in " + p)
+              open(p, "w").write(s.replace(old, "        }", 1))
+              print("patched", p)
+
+          # Brightness changes happen on every screen timeout/restore; don't
+          # flood recovery.log with them.
+          p = "AERA_16.0/bootable/recovery/twrp-functions.cpp"
+          s = open(p).read()
+          for old in (
+              """      LOGINFO("TWFunc::Set_Brightness: Setting brightness control to %s\\n",
+\t      brightness_value.c_str());\n""",
+              """\t  LOGINFO
+\t    ("TWFunc::Set_Brightness: Setting secondary brightness control to %s\\n",
+\t     brightness_value.c_str());\n""",
+          ):
+              if old not in s:
+                  raise SystemExit("brightness log pattern not found in " + p)
+              s = s.replace(old, "", 1)
+          open(p, "w").write(s)
+          print("patched", p)
+
+          # Preferences are saved on every UI tweak; keep that out of the log.
+          p = "AERA_16.0/bootable/recovery/aeraui/platform/aera_backend.cpp"
+          s = open(p).read()
+          old = '  LOGINFO("AERA: saved preferences to shared storage.\\n");\n'
+          if old not in s:
+              raise SystemExit("saved preferences log pattern not found in " + p)
+          open(p, "w").write(s.replace(old, "", 1))
+          print("patched", p)
+
+          # Viewer-side filter as a safety net for any remaining noisy lines.
+          p = "AERA_16.0/bootable/recovery/aeraui/components/ui_components.hpp"
+          s = open(p).read()
+          old = """  if (start > 0) {
+    const auto line = result.find('\\n');
+    if (line != std::string::npos) result.erase(0, line + 1);
+  }
+  return result.empty() ? "No output yet." : result;
+}"""
+          new = """  if (start > 0) {
+    const auto line = result.find('\\n');
+    if (line != std::string::npos) result.erase(0, line + 1);
+  }
+  std::string filtered;
+  filtered.reserve(result.size());
+  size_t pos = 0;
+  while (pos < result.size()) {
+    size_t end = result.find('\\n', pos);
+    if (end == std::string::npos) end = result.size();
+    const std::string line = result.substr(pos, end - pos);
+    const bool noisy =
+        line.find("TWFunc::Set_Brightness:") != std::string::npos ||
+        line.find("matches was ") != std::string::npos ||
+        line.find("AERA: saved preferences to shared storage.") != std::string::npos;
+    if (!noisy) {
+      filtered += line;
+      filtered += '\\n';
+    }
+    pos = end + (end < result.size() ? 1 : 0);
+  }
+  return filtered.empty() ? "No output yet." : filtered;
+}"""
+          if old not in s:
+              raise SystemExit("ReadLog pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
           print("patched", p)
           PY
 
