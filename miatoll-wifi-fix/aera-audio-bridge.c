@@ -380,10 +380,16 @@ static bool SetControlEnum(const char* name, const char* item_name,
   unsigned int items = info.value.enumerated.items;
   if (items > 64) items = 64;
   for (unsigned int i = 0; i < items; ++i) {
+    /* ReadControlInfo() memsets the whole struct, which used to wipe the
+     * item index set below, so every iteration re-read item 0. Only enums
+     * whose wanted value happened to be item 0 (Format=S16_LE, Channels=One)
+     * worked; SampleRate stayed KHZ_8 and the TAS2562 switches stayed Off,
+     * which is why playback then timed out on every PCM write. */
     struct snd_ctl_elem_info query;
-    if (!ReadControlInfo(id, &query)) break;
+    memset(&query, 0, sizeof(query));
+    query.id = *id;
     query.value.enumerated.item = i;
-    if (!ReadControlInfo(id, &query)) break;
+    if (ioctl(g_ctl, SNDRV_CTL_IOCTL_ELEM_INFO, &query) < 0) break;
     if (strncmp(query.value.enumerated.name, item_name,
                 sizeof(query.value.enumerated.name)) == 0) {
       found = (int)i;

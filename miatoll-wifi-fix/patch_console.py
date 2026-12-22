@@ -230,6 +230,25 @@ def patch_gpu_egl_diag():
     if old not in s:
         print("gpu egl diag: pattern absent (already patched?)")
         return
+    # File-scope helper (this file has no stdio/stdlib includes of its own).
+    # Insert at the first include so it works regardless of the exact header
+    # list in the AERA source revision being built.
+    first_include = s.index('#include')
+    helper = (
+        '#include <cstdlib>\n'
+        '#include <cstdio>\n'
+        '/* Kernel/userspace state at the moment eglInitialize() fails. The\n'
+        '   aera-gpu.sh dump runs before EGL, so it cannot show the SMMU/kgsl\n'
+        '   error that the Adreno driver hits during the init itself. */\n'
+        'static void AeraGpuDumpDiag() {\n'
+        '  system("echo \'--- gpu: state at eglInitialize failure ---\' >> /tmp/recovery.log; "\n'
+        '         "echo -n \'gpu_model: \' >> /tmp/recovery.log; "\n'
+        '         "cat /sys/class/kgsl/kgsl-3d0/gpu_model >> /tmp/recovery.log 2>&1; "\n'
+        '         "dmesg | tail -160 >> /tmp/recovery.log 2>&1; "\n'
+        '         "echo \'--- gpu: logcat ---\' >> /tmp/recovery.log; "\n'
+        '         "logcat -d -t 250 2>/dev/null | grep -iE \'adreno|egl|kgsl|gralloc|ion|gmu\' | tail -80 >> /tmp/recovery.log");\n'
+        '}\n\n')
+    s = s[:first_include] + helper + s[first_include:]
     new = ('    {\n'
            '      EGLint (*get_error_fn)() = nullptr;\n'
            '      LoadBootstrap(egl_library_, "eglGetError", &get_error_fn);\n'
@@ -242,6 +261,7 @@ def patch_gpu_egl_diag():
            '      void* gles = dlopen("libGLESv2_adreno.so",\n'
            '                          RTLD_NOW | RTLD_GLOBAL);\n'
            '      GpuLog("plain libGLESv2 dlopen: %s", gles ? "ok" : dlerror());\n'
+           '      AeraGpuDumpDiag();\n'
            '    }\n')
     open(GPU, "w").write(s.replace(old, new, 1))
     print("patched", GPU)

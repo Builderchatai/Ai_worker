@@ -88,5 +88,6 @@ else
 fi
 log "nodes: $(ls -l /dev/kgsl-3d0 /dev/ion 2>&1 | tr '\n' ' ')"
 log "egl-subdriver: $(ls -l /vendor/lib64/egl/eglSubDriverAndroid.so 2>&1)"
-dmesg 2>/dev/null | grep -iE 'kgsl|gmu|sqe|zap|firmware|ion' | tail -40 >> $LOG
+dmesg 2>/dev/null | grep -iE 'kgsl|gmu|sqe|zap|smmu|iommu' | tail -50 >> $LOG
+dmesg 2>/dev/null | tail -30 >> $LOG
 exit 0

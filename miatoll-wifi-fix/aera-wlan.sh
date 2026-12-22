@@ -38,7 +38,7 @@ ICNSS_DEV=18800000.qcom,icnss
 ICNSS_DRV=/sys/bus/platform/drivers/icnss
 
 log() {
-    echo "I:aera-wlan: $*" >> $LOG
+    echo "I:aera-wlan: [$(cut -d' ' -f1 /proc/uptime)] $*" >> $LOG
 }
 
 # svc_wait <service> <state> <tries of 0.2s>
@@ -385,15 +385,15 @@ wlan_up() {
     fi
 
     # A fresh WLFW lookup from the daemon is what starts the modem's wlan PD.
-    if ! wait_growth wlfw_servers "$srv_before" 80; then
-        log "no WLFW server 8s after modem ONLINE (pd-alloc=$(pd_allocations))"
+    if ! wait_growth wlfw_servers "$srv_before" 200; then
+        log "no WLFW server 20s after modem ONLINE (pd-alloc=$(pd_allocations))"
         cnss_cycle
-        if ! wait_growth wlfw_servers "$srv_before" 60; then
+        if ! wait_growth wlfw_servers "$srv_before" 100; then
             log "still no WLFW server after a cnss restart (pd-alloc=$(pd_allocations))"
             if restart_modem; then
-                if ! wait_growth wlfw_servers "$srv_before" 100; then
+                if ! wait_growth wlfw_servers "$srv_before" 150; then
                     cnss_cycle
-                    wait_growth wlfw_servers "$srv_before" 80 || \
+                    wait_growth wlfw_servers "$srv_before" 100 || \
                         log "no WLFW server after modem restart"
                 fi
             fi
@@ -401,6 +401,9 @@ wlan_up() {
     fi
 
     log "wlfw: pd-alloc=$(pd_allocations) qmi-servers=$(wlfw_servers)"
+    if [ "$(wlfw_servers)" = "0" ]; then
+        dump_wlan_diag "WLFW server still absent after modem restart"
+    fi
 
     # wlan0 appears once qcacld has loaded wlanmdsp.mbn and the calibrations;
     # that takes several seconds after "WLAN FW is ready".
