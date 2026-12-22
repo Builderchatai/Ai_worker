@@ -418,6 +418,9 @@ jobs:
           install -D -m 0755 "$src/aera-wlan-helper.sh" "$dst/recovery/root/system/bin/aera-wlan-helper.sh"
           install -D -m 0644 "$src/init.recovery.wifi.rc" "$dst/recovery/root/init.recovery.wifi.rc"
           install -D -m 0755 "$src/aera-gpu.sh" "$dst/recovery/root/system/bin/aera-gpu.sh"
+          # Audio: wait for the ASoC sound card to register after ADSP/APR/SWR
+          # come up instead of failing immediately with ENOENT on controlC0.
+          install -D -m 0644 "$src/aera-audio-bridge.c" "$dst/aera-audio-bridge/aera-audio-bridge.c"
           # Adreno EGL dlopens /vendor/lib64/egl/eglSubDriverAndroid.so (with its vendor
           # display-mapper dependencies); without it eglInitialize() fails in recovery.
           install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
@@ -457,6 +460,7 @@ jobs:
           test -s "$dst/recovery/root/sbin/aera-wlan/sec_config"
           test -s "$dst/recovery/root/system/lib64/libGLESv2_adreno.so"
           test -s "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
+          grep -q 'WaitForMixer(30000)' "$dst/aera-audio-bridge/aera-audio-bridge.c"
           grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
           grep -q 'strncmp(path, "sbin/", 5)' AERA_16.0/system/core/mkbootfs/mkbootfs.cpp
           test -s "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
