@@ -411,6 +411,11 @@ jobs:
           # did not because the daemons died with the wpa_supplicant service
           # on each retry. Only the wait before the modem restart is shortened.
           install -D -m 0755 "$src/aera-wlan.sh" "$dst/recovery/root/system/bin/aera-wlan.sh"
+          # tftp_server setuids to vendor_rfs(2903); on Android it also carries
+          # the system(1000) group, which is what lets it read the 0440
+          # system:system modem firmware. Give the recovery service that group.
+          sed -i '/^service aera-tftp-server /,/^$/ s/^    group root$/    group root system/' \
+            "$dst/recovery/root/init.recovery.wifi.rc"
           install -D -m 0755 "$src/aera-gpu.sh" "$dst/recovery/root/system/bin/aera-gpu.sh"
           # Audio: wait for the ASoC sound card to register after ADSP/APR/SWR
           # come up instead of failing immediately with ENOENT on controlC0.
@@ -442,6 +447,24 @@ jobs:
             install -D -m 0644 "$dst/recovery/root/system/lib64/egl/$lib" "$dst/recovery/root/system/lib64/$lib"
           done
           install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
+          # eglInitialize() failed with EGL_BAD_ALLOC and logcat showed:
+          #   Adreno: InitializeGrallocModule: Mismatch on build configuration.
+          #   Failed to initialize gralloc1 or QTI Mapper Extension.
+          # eglSubDriverAndroid needs a gralloc1 module (libhardware "gralloc"),
+          # but recovery's [recovery] linker namespace only resolves sonames
+          # from /system/lib64, so the vendor gralloc.qcom.so could not load its
+          # QCOM dependencies. Ship gralloc.qcom.so plus its whole DT_NEEDED
+          # closure (libgralloccore/utils/qti/types, qdMetaData, gsl, graphics
+          # mapper/common HIDL libs) in /system/lib64 and the module itself in
+          # /system/lib64/hw under every name libhardware probes.
+          for lib in "$src"/gralloc/*.so; do
+            install -D -m 0644 "$lib" "$dst/recovery/root/system/lib64/$(basename "$lib")"
+          done
+          for name in gralloc.qcom.so gralloc.atoll.so gralloc.miatoll.so gralloc.default.so; do
+            install -D -m 0644 "$src/gralloc/hw/gralloc.qcom.so" "$dst/recovery/root/system/lib64/hw/$name"
+          done
+          test -s "$dst/recovery/root/system/lib64/libgralloccore.so"
+          test -s "$dst/recovery/root/system/lib64/hw/gralloc.qcom.so"
           grep -q 'restart_modem' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'qcacld firmware path: /vendor/firmware' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'wait_growth wlfw_servers "$srv_before" 200' "$dst/recovery/root/system/bin/aera-wlan.sh"

@@ -124,7 +124,7 @@ static void EnsureFirmwareAvailable(void) {
   mkdir("/vendor/firmware_mnt", 0755);
   if (mount("/dev/block/bootdevice/by-name/modem", "/vendor/firmware_mnt",
             "vfat", MS_RDONLY,
-            "ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337") == 0) {
+            "ro,shortname=lower,uid=1000,gid=1000,dmask=0022,fmask=0133") == 0) {
     LogMsg("I", "mounted modem firmware for ADSP");
   }
   if (access("/vendor/firmware_mnt/image/adsp.mdt", R_OK) == 0) {

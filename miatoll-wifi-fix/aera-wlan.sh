@@ -125,10 +125,20 @@ modem_state() {
     return 1
 }
 
+# dmask/fmask must leave "other" read+execute: tftp_server drops to
+# vendor_rfs (uid 2903) and, unlike on Android, has no supplementary system
+# (1000) group in recovery, so the stock 0440/0550 system:system modes made
+# every wlanmdsp.mbn TFTP read fail with EACCES and the WLFW server never
+# started. 0755/0644 keeps the firmware readable by any uid.
 mount_modem() {
-    grep -q " $FW_MNT " /proc/mounts && return 0
+    if grep -q " $FW_MNT " /proc/mounts; then
+        # Already mounted (e.g. by the audio bridge): make sure the modes are
+        # the TFTP-readable ones even if it was mounted with 0227/0337.
+        mount -o remount,ro,dmask=0022,fmask=0133 $FW_MNT 2>/dev/null
+        return 0
+    fi
     mkdir -p $FW_MNT 2>/dev/null
-    mount -t vfat -o ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337 \
+    mount -t vfat -o ro,shortname=lower,uid=1000,gid=1000,dmask=0022,fmask=0133 \
         $MODEM_DEV $FW_MNT || return 1
     touch $MOUNTED_FLAG
 }
