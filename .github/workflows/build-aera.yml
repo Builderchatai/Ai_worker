@@ -487,6 +487,39 @@ jobs:
           fi
           grep -n 'BOARD_KERNEL_CMDLINE' "$f" || true
 
+      - name: Drop the early userspace firmware path write-back
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=AERA_16.0/device/xiaomi/miatoll/recovery/root/init.recovery.qcom.rc
+          # init.recovery.qcom.rc re-sets the same firmware_class.path at
+          # "on early-init" as a redundant backup for the cmdline token we
+          # just removed above. That trigger fires before ueventd, rmt_storage
+          # or the modem partition exist; if the kernel's deferred IPA/PIL
+          # probe retries after this write lands, it faults the same way the
+          # cmdline token did. The later per-service writes in aera-wlan.sh /
+          # aera-gpu.sh / aera-ipa.sh are fine: those run as services, well
+          # after boot. Strip only the early-init block.
+          python3 - "$f" <<'PY'
+          import re, sys
+          p = sys.argv[1]
+          s = open(p).read()
+          pattern = re.compile(
+              r"\non early-init\n(?:    write /sys/module/firmware_class/parameters/path /vendor/firmware\n)+"
+          )
+          new, n = pattern.subn("\n", s)
+          if n == 0:
+              print("::error::early-init firmware_class.path write not found")
+              sys.exit(1)
+          open(p, "w").write(new)
+          print(f"removed {n} early-init firmware_class.path write(s)")
+          PY
+          if grep -A1 'on early-init' "$f" | grep -q 'firmware_class/parameters/path'; then
+            echo "::error::early-init firmware_class.path write still present"
+            exit 1
+          fi
+          grep -n -B2 -A1 'on early-init' "$f" || true
+
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'
         uses: actions/download-artifact@v4
