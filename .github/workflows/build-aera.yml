@@ -604,3 +604,102 @@ jobs:
             AERA_16.0/build.log
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Upload recovery image as its own artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AERA-recovery-img-${{ inputs.fbe_variant }}-${{ github.run_id }}
+          path: aera-artifacts/AERA-R1.0_FBEv2-Stable-Unofficial-miatoll.img
+          if-no-files-found: warn
+          retention-days: 14
+
+  telegram-notify:
+    name: Post build to Telegram
+    needs: [aera-recovery]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download this run's artifacts
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ github.run_id }}'
+          path: tg-artifacts
+          merge-multiple: true
+
+      - name: Send build info, download links and small files
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram secrets not set (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID); skipping."
+            exit 0
+          fi
+
+          RUN_ID="${{ github.run_id }}"
+          REPO="${{ github.repository }}"
+          SHA="${{ github.sha }}"
+          RUN_URL="https://github.com/$REPO/actions/runs/$RUN_ID"
+          TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          VARIANT="${{ inputs.fbe_variant }}"
+          API="https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN"
+
+          artifact_url() {
+            local name="$1" id
+            id=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
+                 --jq ".artifacts[] | select(.name==\"$name\") | .id" | head -1)
+            if [ -n "$id" ]; then
+              echo "https://github.com/$REPO/actions/runs/$RUN_ID/artifacts/$id"
+            else
+              echo "$RUN_URL"
+            fi
+          }
+          IMG_URL=$(artifact_url "AERA-recovery-img-$VARIANT-$RUN_ID")
+          ZIP_URL=$(artifact_url "AERA-miatoll-$VARIANT-$RUN_ID")
+
+          HEADER=$(printf '🕒 <b>%s</b>\n🆔 Run <code>%s</code> • commit <code>%s</code>\n🔗 <a href="%s">Build log on GitHub</a>' \
+            "$TIME" "$RUN_ID" "${SHA:0:8}" "$RUN_URL")
+
+          send_text() {
+            curl -sS -f -X POST "$API/sendMessage" \
+              -d "chat_id=$TELEGRAM_CHAT_ID" \
+              -d "parse_mode=HTML" \
+              -d "disable_web_page_preview=true" \
+              --data-urlencode "text=$1" || echo "sendMessage failed (continuing)"
+          }
+
+          # 1) Recovery image (big file -> link, Telegram bots cap at 50 MB).
+          MSG=$(printf '📀 <b>AERA Recovery R1.0 — miatoll (%s)</b>\n%s\n⬇️ <a href="%s">Recovery image: AERA-R1.0_%s-Stable-Unofficial-miatoll.img</a> (128 MiB, flash this)\n<i>GitHub login required for artifact downloads.</i>' \
+            "$VARIANT" "$HEADER" "$IMG_URL" "$VARIANT")
+          send_text "$MSG"
+
+          # 2) Full build zip as a separate message.
+          MSG=$(printf '🧰 <b>Full build zip — miatoll (%s)</b>\n%s\n⬇️ <a href="%s">AERA-miatoll-%s-%s.zip</a> (all .img files + build.log)' \
+            "$VARIANT" "$HEADER" "$ZIP_URL" "$VARIANT" "$RUN_ID")
+          send_text "$MSG"
+
+          # 3) Small files (build log, kernel output, dtbo, etc.) as documents.
+          find tg-artifacts -type f -size +0c | while IFS= read -r f; do
+            size=$(stat -c '%s' "$f")
+            base=$(basename "$f")
+            case "$base" in
+              AERA-R1.0_*.img) continue ;;
+            esac
+            if (( size > 45000000 )); then
+              echo "skip $base ($size bytes > 45 MB)"
+              continue
+            fi
+            CAPTION=$(printf '📎 %s\n🕒 %s\n🆔 Run %s • %s\n🔗 %s' \
+              "$base" "$TIME" "$RUN_ID" "${SHA:0:8}" "$RUN_URL")
+            echo "sending $base ($size bytes)"
+            curl -sS -f -X POST "$API/sendDocument" \
+              -F "chat_id=$TELEGRAM_CHAT_ID" \
+              -F "parse_mode=HTML" \
+              -F "document=@$f" \
+              --form-string "caption=$CAPTION" \
+              || echo "sendDocument failed for $base (continuing)"
+          done
