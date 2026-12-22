@@ -295,7 +295,8 @@ static bool WaitForMixer(int timeout_ms) {
   } else {
     LogMsg("E", "/proc/asound/cards unavailable");
   }
-  system("dmesg | grep -iE 'asoc|snd|bolero|wcd937|tas2562|tas25xx|q6|apr|adsp|swr' | tail -80 >> /tmp/recovery.log 2>&1");
+  system("dmesg | grep -iE 'audio|asoc|snd_|q6|apr|bolero|wcd937|tas25|lpass|swr_|adsp' | tail -120 >> /tmp/recovery.log 2>&1");
+  system("logcat -d -t 300 2>/dev/null | grep -iE 'audio|asoc|q6|apr|bolero|wcd937|tas25|adsp|snd' | tail -80 >> /tmp/recovery.log 2>&1");
   return false;
 }
 

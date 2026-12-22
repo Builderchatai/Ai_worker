@@ -405,18 +405,12 @@ jobs:
           set -euo pipefail
           dst=AERA_16.0/device/xiaomi/miatoll
           src=build-fixes/miatoll-wifi-fix
-          # Bundle the exact working test_wifi.sh local helper files inside the
-          # ramdisk (/sbin/aera-wlan) instead of relying on the /vendor partition
-          # copies. aera-wlan.sh copies them to /tmp/aera-wlan/bin and runs there,
-          # exactly like the proven test script did from /sdcard/wifi_test.
-          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/sbin/aera-wlan/irsc_util"
-          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/sbin/aera-wlan/pm-service"
-          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/sbin/aera-wlan/pm-proxy"
-          install -D -m 0755 "$src/bin/vndservicemanager" "$dst/recovery/root/sbin/aera-wlan/vndservicemanager"
-          install -D -m 0644 "$src/etc/sec_config" "$dst/recovery/root/sbin/aera-wlan/sec_config"
+          # Wi-Fi: use the proven init-service bring-up script (helpers as
+          # init services, cnss re-kick and modem restart on the first boot).
+          # It worked in build 51007061583; the direct-daemon test_wifi port
+          # did not because the daemons died with the wpa_supplicant service
+          # on each retry. Only the wait before the modem restart is shortened.
           install -D -m 0755 "$src/aera-wlan.sh" "$dst/recovery/root/system/bin/aera-wlan.sh"
-          install -D -m 0755 "$src/aera-wlan-helper.sh" "$dst/recovery/root/system/bin/aera-wlan-helper.sh"
-          install -D -m 0644 "$src/init.recovery.wifi.rc" "$dst/recovery/root/init.recovery.wifi.rc"
           install -D -m 0755 "$src/aera-gpu.sh" "$dst/recovery/root/system/bin/aera-gpu.sh"
           # Audio: wait for the ASoC sound card to register after ADSP/APR/SWR
           # come up instead of failing immediately with ENOENT on controlC0.
@@ -448,16 +442,11 @@ jobs:
             install -D -m 0644 "$dst/recovery/root/system/lib64/egl/$lib" "$dst/recovery/root/system/lib64/$lib"
           done
           install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
-          grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
-          grep -q '/vendor/bin/pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
-          grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          grep -q 'BUNDLE=/sbin/aera-wlan' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          grep -q 'irsc_util" "$BIN/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          test -s "$dst/recovery/root/sbin/aera-wlan/irsc_util"
-          test -s "$dst/recovery/root/sbin/aera-wlan/pm-service"
-          test -s "$dst/recovery/root/sbin/aera-wlan/pm-proxy"
-          test -s "$dst/recovery/root/sbin/aera-wlan/vndservicemanager"
-          test -s "$dst/recovery/root/sbin/aera-wlan/sec_config"
+          grep -q 'restart_modem' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'qcacld firmware path: /vendor/firmware' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'wait_growth wlfw_servers "$srv_before" 80' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'aera-cnss-daemon' "$dst/recovery/root/init.recovery.wifi.rc"
+          grep -q 'aera-modem' "$dst/recovery/root/init.recovery.wifi.rc"
           test -s "$dst/recovery/root/system/lib64/libGLESv2_adreno.so"
           test -s "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
           grep -q 'WaitForMixer(30000)' "$dst/aera-audio-bridge/aera-audio-bridge.c"
