@@ -51,6 +51,11 @@ jobs:
           ref: aera-16.0
           path: device-tree
 
+      - name: Check out recovery Wi-Fi fixes
+        uses: actions/checkout@v4
+        with:
+          path: build-fixes
+
       - name: Free disposable runner storage
         shell: bash
         run: |
@@ -487,6 +492,24 @@ jobs:
           ! grep -q 'aera-ipa\|firmware_class/parameters/path' \
             "$dst/recovery/root/init.recovery.qcom.rc"
           echo "Restored bootable firmware baseline from 9ac7d29^"
+
+      - name: Apply miatoll recovery Wi-Fi fixes (irsc_util, pm-service, complete RFS tree)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dst=AERA_16.0/device/xiaomi/miatoll
+          src=build-fixes/miatoll-wifi-fix
+          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/system/bin/irsc_util"
+          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/system/bin/pm-service"
+          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/system/bin/pm-proxy"
+          install -D -m 0644 "$src/etc/sec_config" "$dst/recovery/root/vendor/etc/sec_config"
+          install -D -m 0755 "$src/aera-wlan.sh" "$dst/recovery/root/system/bin/aera-wlan.sh"
+          install -D -m 0755 "$src/aera-wlan-helper.sh" "$dst/recovery/root/system/bin/aera-wlan-helper.sh"
+          install -D -m 0644 "$src/init.recovery.wifi.rc" "$dst/recovery/root/init.recovery.wifi.rc"
+          grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
+          grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'irsc_util /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          echo "Applied recovery Wi-Fi fixes (verified)"
 
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'

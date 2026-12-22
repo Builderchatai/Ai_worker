@@ -1,0 +1,90 @@
+# Wi-Fi for AERA on miatoll (WCN3990 on icnss, qcacld built into the kernel).
+#
+# AERA sets sys.aera.wlan.up=1 when the user enables Wi-Fi, then waits up to
+# 20s for the wpa_supplicant service to be running and up to 60s for its
+# control socket. The WLAN firmware runs on the modem and a cold start takes
+# longer than 20s, so the service is a wrapper: aera-wlan.sh boots the modem,
+# waits for wlan0 and then execs the real wpa_supplicant.
+# Everything is torn down again when AERA stops the service.
+
+on property:sys.aera.wlan.up=1
+    setprop sys.aera.wlan.up 0
+    start wpa_supplicant
+
+on property:init.svc.wpa_supplicant=stopped
+    start aera-wlan-down
+
+service wpa_supplicant /system/bin/sh /system/bin/aera-wlan.sh supplicant
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-wlan-down /system/bin/sh /system/bin/aera-wlan.sh down
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-pm-service /system/bin/sh /system/bin/aera-wlan-helper.sh pm-service /system/bin/pm-service
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-pm-proxy /system/bin/sh /system/bin/aera-wlan-helper.sh pm-proxy /system/bin/pm-proxy
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-qrtr-ns /system/bin/sh /system/bin/aera-wlan-helper.sh qrtr-ns /system/bin/qrtr-ns -f
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-rmt-storage /system/bin/sh /system/bin/aera-wlan-helper.sh rmt-storage /system/bin/rmt_storage
+    disabled
+    user root
+    group root
+    ioprio rt 0
+    seclabel u:r:recovery:s0
+
+service aera-pd-mapper /system/bin/sh /system/bin/aera-wlan-helper.sh pd-mapper /system/bin/pd-mapper
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service aera-tftp-server /system/bin/sh /system/bin/aera-wlan-helper.sh tftp-server /system/bin/tftp_server
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+# cnss-daemon drives icnss/WLFW over QMI after the modem comes ONLINE: it is
+# what actually tells the WLAN firmware to load and brings up wlan0. Without
+# it icnss never progresses past "Platform driver probed successfully".
+service aera-cnss-daemon /system/bin/sh /system/bin/aera-wlan-helper.sh cnss-daemon /vendor/bin/cnss-daemon -n -l
+    disabled
+    user root
+    group root system inet net_admin wifi
+    seclabel u:r:recovery:s0
+
+# The Adreno zap shader stays powered while this holder runs; started by
+# aera-gpu.sh from GpuRenderer::Initialize before the first EGL open.
+service aera-gpu-hold /system/bin/sh /system/bin/aera-gpu-hold.sh
+    disabled
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+# The modem stays powered for as long as /dev/subsys_modem is held open.
+service aera-modem /system/bin/sh /system/bin/aera-modem.sh
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
