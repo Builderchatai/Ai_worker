@@ -509,7 +509,19 @@ jobs:
           grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'irsc_util /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          echo "Applied recovery Wi-Fi fixes (verified)"
+
+          # The busybox flag is already exported by vendorsetup.sh; keep it
+          # asserted so a future sync cannot silently drop it. On its own it
+          # is not enough: mkbootfs fs_config() gives every /sbin/* file mode
+          # 0644 because android_files has no /sbin rule, so busybox lands in
+          # the ramdisk non-executable and plugin downloads/helpers fail.
+          grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
+          install -D -m 0644 "$src/config.fs" "$dst/config.fs"
+          if ! grep -q 'TARGET_FS_CONFIG_GEN.*config.fs' "$dst/BoardConfig.mk"; then
+            printf '\n# Make recovery /sbin helpers (busybox, bash, magiskboot, zip, ...)\n# executable in the ramdisk; mkbootfs defaults unmatched files to 0644.\nTARGET_FS_CONFIG_GEN += $(DEVICE_PATH)/config.fs\n' >> "$dst/BoardConfig.mk"
+          fi
+          grep -q '^\[sbin/\*\]' "$dst/config.fs"
+          echo "Applied recovery Wi-Fi + executable /sbin busybox fixes (verified)"
 
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'
