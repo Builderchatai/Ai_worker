@@ -206,123 +206,6 @@ jobs:
           open(p, "w").write(s.replace(old, "", 1))
           print("patched", p)
 
-          # Viewer-side: filter remaining noisy lines, render the log with OrangeFox-like
-          # colours and larger text, one label per line so each line can have its colour.
-          p = "AERA_16.0/bootable/recovery/aeraui/components/ui_components.hpp"
-          s = open(p).read()
-          old = """  if (start > 0) {
-              const auto line = result.find('\\n');
-              if (line != std::string::npos) result.erase(0, line + 1);
-            }
-            return result.empty() ? "No output yet." : result;
-          }"""
-          new = """  if (start > 0) {
-              const auto line = result.find('\\n');
-              if (line != std::string::npos) result.erase(0, line + 1);
-            }
-            std::string filtered;
-            filtered.reserve(result.size());
-            size_t pos = 0;
-            while (pos < result.size()) {
-              size_t end = result.find('\\n', pos);
-              if (end == std::string::npos) end = result.size();
-              const std::string line = result.substr(pos, end - pos);
-              const bool noisy =
-                  line.find("TWFunc::Set_Brightness:") != std::string::npos ||
-                  line.find("matches was ") != std::string::npos ||
-                  line.find("AERA: saved preferences to shared storage.") != std::string::npos;
-              if (!noisy) {
-                filtered += line;
-                filtered += '\\n';
-              }
-              pos = end + (end < result.size() ? 1 : 0);
-            }
-            return filtered.empty() ? "No output yet." : filtered;
-          }
-
-          inline lv_color_t RecoveryLogLineColor(const std::string &line) {
-            if (line.rfind("E:", 0) == 0 ||
-                line.find("FAILED") != std::string::npos ||
-                line.find("failed") != std::string::npos ||
-                line.find("Error") != std::string::npos ||
-                line.find("error") != std::string::npos ||
-                line.find("Unable") != std::string::npos ||
-                line.find("cannot") != std::string::npos)
-              return kRed;
-            if (line.rfind("W:", 0) == 0 ||
-                line.find("warning") != std::string::npos ||
-                line.find("Warning") != std::string::npos)
-              return kAmber;
-            if (line == "Done!" || line.rfind("Process ended with no errors", 0) == 0 ||
-                line.find("Process ended with no errors") != std::string::npos)
-              return kGreen;
-            if (line.rfind("I:", 0) == 0) return kGreen;
-            if (line.rfind("D:", 0) == 0) return kMuted;
-            return kMutedStrong;
-          }
-
-          inline void BuildRecoveryLogView(lv_obj_t *container) {
-            if (container == nullptr) return;
-            lv_obj_clean(container);
-            lv_obj_add_flag(container, LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
-            lv_obj_set_style_pad_row(container, 8, 0);
-            lv_obj_set_style_pad_bottom(container, 32, 0);
-            const std::string text = ReadLog();
-            size_t pos = 0;
-            while (pos < text.size()) {
-              size_t end = text.find('\\n', pos);
-              if (end == std::string::npos) end = text.size();
-              const std::string line = text.substr(pos, end - pos);
-              if (!line.empty()) {
-                auto *label = lv_label_create(container);
-                lv_label_set_text(label, line.c_str());
-                lv_obj_set_style_text_font(label, UiFont(&lv_font_montserrat_32), 0);
-                lv_obj_set_style_text_color(label, RecoveryLogLineColor(line), 0);
-                lv_obj_set_width(label, LV_PCT(100));
-                lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-              }
-              pos = end + (end < text.size() ? 1 : 0);
-            }
-          }"""
-          if old not in s:
-              raise SystemExit("ReadLog pattern not found in " + p)
-          open(p, "w").write(s.replace(old, new, 1))
-          print("patched", p)
-
-          # Tools -> Recovery log: use the coloured, larger-text log view.
-          p = "AERA_16.0/bootable/recovery/aeraui/scenes/tool_scene.cpp"
-          s = open(p).read()
-          old = """  auto *text = Label(state->list, ReadLog().c_str(), &lv_font_montserrat_24, kMutedStrong);
-            lv_obj_set_width(text, PageWidth(state->screen) - 42);
-            auto *refresh = Button(state->screen, "Refresh", [state, text] {
-              i18n::BindLabel(text, ReadLog().c_str());
-              lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
-            });"""
-          new = """  lv_obj_set_style_pad_right(state->list, 16, 0);
-            BuildRecoveryLogView(state->list);
-            lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
-            auto *refresh = Button(state->screen, "Refresh", [state] {
-              BuildRecoveryLogView(state->list);
-              lv_obj_scroll_to_y(state->list, LV_COORD_MAX, LV_ANIM_OFF);
-            });"""
-          if old not in s:
-              raise SystemExit("tool_scene log pattern not found in " + p)
-          open(p, "w").write(s.replace(old, new, 1))
-          print("patched", p)
-
-          # Operation result -> technical details: same coloured, larger-text log view.
-          p = "AERA_16.0/bootable/recovery/aeraui/scenes/operation_scene.cpp"
-          s = open(p).read()
-          old = """  auto *log = Label(area, ReadLog().c_str(), &lv_font_montserrat_24, kMutedStrong);
-            lv_obj_set_width(log, landscape ? 2010 : sheet_width - 192);
-            lv_obj_set_style_text_line_space(log, 8, 0);"""
-          new = """  BuildRecoveryLogView(area);"""
-          if old not in s:
-              raise SystemExit("operation_scene log pattern not found in " + p)
-          open(p, "w").write(s.replace(old, new, 1))
-          print("patched", p)
-
           # Home: direct Recovery log tile next to Terminal, like OrangeFox's main menu.
           p = "AERA_16.0/bootable/recovery/aeraui/scenes/launcher_scene.cpp"
           s = open(p).read()
@@ -521,6 +404,19 @@ jobs:
             printf '\n# Make recovery /sbin helpers (busybox, bash, magiskboot, zip, ...)\n# executable in the ramdisk; mkbootfs defaults unmatched files to 0644.\nTARGET_FS_CONFIG_GEN += $(DEVICE_PATH)/config.fs\n' >> "$dst/BoardConfig.mk"
           fi
           grep -q '^\[sbin/\*\]' "$dst/config.fs"
+          # AERA's built-in Terminal opens a pseudoterminal; recovery init does
+          # not mount devpts, so /dev/pts/N never appears and the shell exits.
+          rc="$dst/recovery/root/init.recovery.qcom.rc"
+          if ! grep -q 'mount devpts devpts /dev/pts' "$rc"; then
+            cat >> "$rc" <<'EOF'
+
+          # AERA Terminal/console pseudoterminal support.
+          on init
+              mkdir /dev/pts 0755 root root
+              mount devpts devpts /dev/pts mode=600,noexec,nosuid
+          EOF
+          fi
+          grep -q 'mount devpts devpts /dev/pts' "$rc"
           echo "Applied recovery Wi-Fi + executable /sbin busybox fixes (verified)"
 
       - name: Stage Erabous kernel for FBEv2
@@ -586,6 +482,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/device-tree/tools/patch_aera_ui.py"
+          python3 "$GITHUB_WORKSPACE/build-fixes/miatoll-wifi-fix/patch_console.py"
 
       - name: Build AERA Recovery
         shell: bash
