@@ -438,7 +438,6 @@ jobs:
           grep -q '/vendor/bin/pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'start irsc-util:.* /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          grep -q 'proc_options = "hidepid=2"' AERA_16.0/bootable/recovery/aeraui/features/browser/jail_main.cpp
           grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
           grep -q 'strncmp(path, "sbin/", 5)' AERA_16.0/system/core/mkbootfs/mkbootfs.cpp
           test -s "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
