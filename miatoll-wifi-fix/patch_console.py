@@ -216,6 +216,85 @@ def patch_jail_proc_mount():
     print("patched", path)
 
 
+def patch_software_performance():
+    """Force safe software rendering and make its scaled scanout inexpensive."""
+    path = "AERA_16.0/bootable/recovery/aeraui/core/engine.cpp"
+    s = open(path).read()
+    old = ('    gpu_accelerated_ =\n'
+           '        direct_scanout_ &&\n'
+           '        gpu_renderer_.Initialize(physical_width_, physical_height_);\n'
+           '    lv_draw_opengles_set_enabled(gpu_accelerated_);\n')
+    new = ('    // MIATOLL SAFE MODE: never open Adreno/EGL/gralloc. Incompatible\n'
+           '    // vendor graphics blobs crash before recovery.log is written.\n'
+           '    gpu_accelerated_ = false;\n'
+           '    lv_draw_opengles_set_enabled(false);\n')
+    assert old in s, "GPU initialization block not found"
+    s = s.replace(old, new, 1)
+
+    old = '''    // This path is only used when the device has direct DRM scanout but the
+    // optional Adreno renderer cannot start. It deliberately favors a small,
+    // dependency-free nearest-neighbour fallback over making recovery fail.
+    const auto *source = reinterpret_cast<const uint32_t *>(pixels);
+    for (int32_t y = 0; y < physical_height_; ++y) {
+      const int32_t source_y = static_cast<int32_t>(
+          static_cast<int64_t>(y) * height_ / physical_height_);
+      auto *destination = reinterpret_cast<uint32_t *>(
+          surface->data + static_cast<size_t>(y) * surface->row_bytes);
+      for (int32_t x = 0; x < physical_width_; ++x) {
+        const int32_t source_x = static_cast<int32_t>(
+            static_cast<int64_t>(x) * width_ / physical_width_);
+        destination[x] = source[static_cast<size_t>(source_y) * width_ +
+                                source_x];
+      }
+    }
+'''
+    new = '''    // Cache the mapping instead of doing two 64-bit multiplies/divides for
+    // every physical pixel on every frame. At miatoll's usual 2x scale every
+    // second output row is identical, so copy that row with memcpy as well.
+    // This removes millions of integer divisions per frame in software mode.
+    static int cached_width = 0, cached_height = 0;
+    static int cached_physical_width = 0, cached_physical_height = 0;
+    static std::vector<uint32_t> source_x;
+    static std::vector<int32_t> source_y;
+    if (cached_width != width_ || cached_height != height_ ||
+        cached_physical_width != physical_width_ ||
+        cached_physical_height != physical_height_) {
+      cached_width = width_; cached_height = height_;
+      cached_physical_width = physical_width_;
+      cached_physical_height = physical_height_;
+      source_x.resize(physical_width_);
+      source_y.resize(physical_height_);
+      for (int32_t x = 0; x < physical_width_; ++x)
+        source_x[x] = static_cast<uint32_t>(
+            static_cast<int64_t>(x) * width_ / physical_width_);
+      for (int32_t y = 0; y < physical_height_; ++y)
+        source_y[y] = static_cast<int32_t>(
+            static_cast<int64_t>(y) * height_ / physical_height_);
+    }
+    const auto *source = reinterpret_cast<const uint32_t *>(pixels);
+    int32_t previous_source_y = -1;
+    const uint32_t *previous_output_row = nullptr;
+    for (int32_t y = 0; y < physical_height_; ++y) {
+      const int32_t row_source_y = source_y[y];
+      auto *destination = reinterpret_cast<uint32_t *>(
+          surface->data + static_cast<size_t>(y) * surface->row_bytes);
+      if (row_source_y == previous_source_y && previous_output_row) {
+        memcpy(destination, previous_output_row,
+               static_cast<size_t>(physical_width_) * sizeof(uint32_t));
+      } else {
+        for (int32_t x = 0; x < physical_width_; ++x)
+          destination[x] = source[static_cast<size_t>(row_source_y) * width_ +
+                                  source_x[x]];
+      }
+      previous_source_y = row_source_y;
+      previous_output_row = destination;
+    }
+'''
+    assert old in s, "software scaler baseline not found"
+    open(path, "w").write(s.replace(old, new, 1))
+    print("patched safe software renderer and cached scaler", path)
+
+
 def patch_manual_wifi_button():
     """Add a Wi-Fi screen shortcut that runs only the proven bring-up script."""
     path = "AERA_16.0/bootable/recovery/aeraui/scenes/wifi_scene.cpp"
@@ -290,6 +369,6 @@ if __name__ == "__main__":
     patch_operation_log()
     patch_browser_jail_log()
     patch_jail_proc_mount()
-    # Keep the stock graphics renderer. EGL/gralloc experiments bootloop miatoll.
+    patch_software_performance()
     patch_manual_wifi_button()
     patch_terminal()
