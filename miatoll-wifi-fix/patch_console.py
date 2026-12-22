@@ -267,6 +267,60 @@ def patch_gpu_egl_diag():
     print("patched", GPU)
 
 
+def patch_gpu_egl_probe():
+    """Probe Adreno EGL in a forked child before using it in the UI process.
+
+    With the gralloc1 module now present, eglInitialize() gets much further
+    into the QCOM driver; if anything there crashes, the whole recovery UI
+    used to die with it (device sits on the Mi logo, no recovery.log is ever
+    written). Do the first eglInitialize() in a throwaway child: a segfault
+    or an init failure just means "keep the software renderer".
+    """
+    s = open(GPU).read()
+    anchor = '  EGLDisplay display = get_display(EGL_DEFAULT_DISPLAY);\n'
+    if anchor not in s:
+        print("gpu egl probe: anchor absent (already patched?)")
+        return
+    dump = '      AeraGpuDumpDiag();\n' if 'AeraGpuDumpDiag' in s else ''
+    probe = ('  {\n'
+             '    pid_t egl_probe_pid = fork();\n'
+             '    if (egl_probe_pid == 0) {\n'
+             '      EGLDisplay d = get_display(EGL_DEFAULT_DISPLAY);\n'
+             '      EGLint a = 0, b = 0;\n'
+             '      if (d == EGL_NO_DISPLAY || !initialize(d, &a, &b)) _exit(1);\n'
+             '      _exit(0);\n'
+             '    }\n'
+             '    int egl_probe_status = 0;\n'
+             '    bool egl_probe_done = false;\n'
+             '    for (int i = 0; i < 80 && egl_probe_pid > 0; ++i) {\n'
+             '      if (waitpid(egl_probe_pid, &egl_probe_status, WNOHANG) ==\n'
+             '          egl_probe_pid) { egl_probe_done = true; break; }\n'
+             '      usleep(100000);\n'
+             '    }\n'
+             '    if (egl_probe_pid > 0 && !egl_probe_done) {\n'
+             '      kill(egl_probe_pid, SIGKILL);\n'
+             '      waitpid(egl_probe_pid, &egl_probe_status, 0);\n'
+             '    }\n'
+             '    if (egl_probe_pid < 0 || !egl_probe_done ||\n'
+             '        !WIFEXITED(egl_probe_status) ||\n'
+             '        WEXITSTATUS(egl_probe_status) != 0) {\n'
+             '      GpuLog("EGL probe failed or crashed (status=%#x); "\n'
+             '             "keeping software renderer", egl_probe_status);\n'
+             + dump +
+             '      Shutdown();\n'
+             '      return false;\n'
+             '    }\n'
+             '    GpuLog("EGL probe succeeded in child process");\n'
+             '  }\n')
+    s = s.replace(anchor, probe + anchor, 1)
+    if '#include <sys/wait.h>' not in s:
+        first_include = s.index('#include')
+        s = (s[:first_include] + '#include <sys/wait.h>\n#include <signal.h>\n' +
+             s[first_include:])
+    open(GPU, "w").write(s)
+    print("patched", GPU)
+
+
 def patch_terminal():
     s = open(TERM).read()
     old = """      setenv("TERM", "xterm-256color", 1);
@@ -294,4 +348,5 @@ if __name__ == "__main__":
     patch_browser_jail_log()
     patch_jail_proc_mount()
     patch_gpu_egl_diag()
+    patch_gpu_egl_probe()
     patch_terminal()
