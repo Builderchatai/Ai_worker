@@ -405,13 +405,15 @@ jobs:
           set -euo pipefail
           dst=AERA_16.0/device/xiaomi/miatoll
           src=build-fixes/miatoll-wifi-fix
-          # Wi-Fi modem/peripheral helpers live in /vendor/bin. Binaries in /system/bin
-          # use recovery's restricted ld.config namespace and cannot load
-          # /vendor/lib64/libperipheral_client.so; /vendor/bin works like cnss-daemon.
-          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/vendor/bin/irsc_util"
-          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/vendor/bin/pm-service"
-          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/vendor/bin/pm-proxy"
-          install -D -m 0644 "$src/etc/sec_config" "$dst/recovery/root/vendor/etc/sec_config"
+          # Bundle the exact working test_wifi.sh local helper files inside the
+          # ramdisk (/sbin/aera-wlan) instead of relying on the /vendor partition
+          # copies. aera-wlan.sh copies them to /tmp/aera-wlan/bin and runs there,
+          # exactly like the proven test script did from /sdcard/wifi_test.
+          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/sbin/aera-wlan/irsc_util"
+          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/sbin/aera-wlan/pm-service"
+          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/sbin/aera-wlan/pm-proxy"
+          install -D -m 0755 "$src/bin/vndservicemanager" "$dst/recovery/root/sbin/aera-wlan/vndservicemanager"
+          install -D -m 0644 "$src/etc/sec_config" "$dst/recovery/root/sbin/aera-wlan/sec_config"
           install -D -m 0755 "$src/aera-wlan.sh" "$dst/recovery/root/system/bin/aera-wlan.sh"
           install -D -m 0755 "$src/aera-wlan-helper.sh" "$dst/recovery/root/system/bin/aera-wlan-helper.sh"
           install -D -m 0644 "$src/init.recovery.wifi.rc" "$dst/recovery/root/init.recovery.wifi.rc"
@@ -434,10 +436,27 @@ jobs:
                      vendor.qti.hardware.display.mapperextensions@1.1.so; do
             install -D -m 0644 "$src/vendor/lib64/$lib" "$dst/recovery/root/system/lib64/$lib"
           done
+          # Recovery's [recovery] ld.config namespace searches ONLY /system/lib64.
+          # libEGL_adreno.so dlopen()s "libGLESv2_adreno.so" by plain soname and
+          # libGLESv2_adreno.so dlopen()s "eglSubDriverAndroid.so"; with them only
+          # under /system/lib64/egl or /vendor/lib64/egl those lookups fail and
+          # eglInitialize() fails. Keep plain copies directly in /system/lib64.
+          for lib in libEGL_adreno.so libGLESv2_adreno.so; do
+            install -D -m 0644 "$dst/recovery/root/system/lib64/egl/$lib" "$dst/recovery/root/system/lib64/$lib"
+          done
+          install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
           grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q '/vendor/bin/pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          grep -q 'start irsc-util:.* /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'BUNDLE=/sbin/aera-wlan' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          grep -q 'irsc_util" "$BIN/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
+          test -s "$dst/recovery/root/sbin/aera-wlan/irsc_util"
+          test -s "$dst/recovery/root/sbin/aera-wlan/pm-service"
+          test -s "$dst/recovery/root/sbin/aera-wlan/pm-proxy"
+          test -s "$dst/recovery/root/sbin/aera-wlan/vndservicemanager"
+          test -s "$dst/recovery/root/sbin/aera-wlan/sec_config"
+          test -s "$dst/recovery/root/system/lib64/libGLESv2_adreno.so"
+          test -s "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
           grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
           grep -q 'strncmp(path, "sbin/", 5)' AERA_16.0/system/core/mkbootfs/mkbootfs.cpp
           test -s "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"

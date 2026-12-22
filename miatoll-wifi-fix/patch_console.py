@@ -11,6 +11,7 @@ UI = "AERA_16.0/bootable/recovery/aeraui/components/ui_components.hpp"
 TOOL = "AERA_16.0/bootable/recovery/aeraui/scenes/tool_scene.cpp"
 OP = "AERA_16.0/bootable/recovery/aeraui/scenes/operation_scene.cpp"
 TERM = "AERA_16.0/bootable/recovery/aeraui/platform/aera_terminal.cpp"
+GPU = "AERA_16.0/bootable/recovery/aeraui/core/gpu_renderer.cpp"
 
 
 def patch_log_view():
@@ -216,6 +217,36 @@ def patch_jail_proc_mount():
     print("patched", path)
 
 
+def patch_gpu_egl_diag():
+    """Log the EGL error and whether libEGL's plain-soname dlopens resolve.
+
+    Recovery's [recovery] linker namespace only searches /system/lib64, so
+    libEGL_adreno.so's dlopen("libGLESv2_adreno.so") and the subdriver lookup
+    fail unless those .so files also live directly in /system/lib64.
+    """
+    s = open(GPU).read()
+    old = ('    GpuLog(\n'
+           '                        "eglInitialize failed");\n')
+    if old not in s:
+        print("gpu egl diag: pattern absent (already patched?)")
+        return
+    new = ('    {\n'
+           '      EGLint (*get_error_fn)() = nullptr;\n'
+           '      LoadBootstrap(egl_library_, "eglGetError", &get_error_fn);\n'
+           '      GpuLog("eglInitialize failed: display=%p error=%#x",\n'
+           '             (void*)display,\n'
+           '             get_error_fn ? (unsigned)get_error_fn() : 0u);\n'
+           '      void* sub = dlopen("/vendor/lib64/egl/eglSubDriverAndroid.so",\n'
+           '                         RTLD_NOW | RTLD_GLOBAL);\n'
+           '      GpuLog("subdriver dlopen: %s", sub ? "ok" : dlerror());\n'
+           '      void* gles = dlopen("libGLESv2_adreno.so",\n'
+           '                          RTLD_NOW | RTLD_GLOBAL);\n'
+           '      GpuLog("plain libGLESv2 dlopen: %s", gles ? "ok" : dlerror());\n'
+           '    }\n')
+    open(GPU, "w").write(s.replace(old, new, 1))
+    print("patched", GPU)
+
+
 def patch_terminal():
     s = open(TERM).read()
     old = """      setenv("TERM", "xterm-256color", 1);
@@ -242,4 +273,5 @@ if __name__ == "__main__":
     patch_operation_log()
     patch_browser_jail_log()
     patch_jail_proc_mount()
+    patch_gpu_egl_diag()
     patch_terminal()
