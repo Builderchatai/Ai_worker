@@ -469,6 +469,24 @@ jobs:
           cp -a device-tree/. AERA_16.0/device/xiaomi/miatoll/
           rm -rf AERA_16.0/device/xiaomi/miatoll/.git
 
+      - name: Drop the early kernel firmware path from the command line
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=AERA_16.0/device/xiaomi/miatoll/BoardConfig.mk
+          # firmware_class.path=/vendor/firmware makes the kernel load modem,
+          # ADSP/CDSP and IPA firmware during device probe, before recovery's
+          # userspace (or rmt_storage) exists. On atoll that faults and panics,
+          # which reboots straight back into recovery (Mi logo -> vibration ->
+          # reboot, forever). Wi-Fi no longer needs it: the kernel DT now sets
+          # qcom,smmu-s1-bypass on the icnss node.
+          sed -i '/firmware_class\.path=/d' "$f"
+          if grep -q 'firmware_class\.path' "$f"; then
+            echo "::error::firmware_class.path is still in the recovery cmdline"
+            exit 1
+          fi
+          grep -n 'BOARD_KERNEL_CMDLINE' "$f" || true
+
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'
         uses: actions/download-artifact@v4
