@@ -414,23 +414,29 @@ static bool SetControlEnum(const char* name, const char* item_name,
 
 static void EnableSpeakerPath(void) {
   SetControlBool("TERT_MI2S_RX Audio Mixer MultiMedia1", 1, true);
+  /* DAI link enable: Android turns this on for playback and off at idle. */
+  SetControlBool("TERT_MI2S_RX_DL_HL Switch", 1, true);
   SetControlEnum("TERT_MI2S_RX Format", "S16_LE", true);
   SetControlEnum("TERT_MI2S_RX Channels", "One", true);
   SetControlEnum("TERT_MI2S_RX SampleRate", "KHZ_48", true);
 
-  /* TAS2562 smart amp: profile, speaker switches, then unmute. */
-  SetControlEnum("TAS25XX_ALGO_PROFILE", "MUSIC", false);
+  /* Mirror the values read back from this exact card on Android (where the
+   * speaker works): the TAS2562 algorithm is DISABLED with profile NONE -
+   * recovery has no calibration data, and enabling MUSIC/ENABLE made the
+   * mixer write stall. IVSENSE on, left speaker on, then unmute. */
+  SetControlEnum("TAS25XX_ALGO_PROFILE", "NONE", false);
+  SetControlEnum("TAS25XX_SMARTPA_ENABLE", "DISABLE", false);
+  SetControlEnum("TAS2562 IVSENSE ENABLE", "On", true);
   SetControlEnum("TAS2562 Left Speaker Switch", "On", true);
   SetControlEnum("TAS2562 Right Speaker Switch", "Off", false);
   SetControlBool("SmartPA System Mute", 0, true);
-  SetControlEnum("TAS25XX_SMARTPA_ENABLE", "ENABLE", false);
   SetControlBool("SmartPA Mute", 0, true);
+  LogMsg("I", "speaker path configured (TERT_MI2S_RX + TAS2562)");
 }
 
 static void DisableSpeakerPath(void) {
   SetControlBool("SmartPA Mute", 1, false);
-  SetControlEnum("TAS25XX_SMARTPA_ENABLE", "DISABLE", false);
-  SetControlBool("SmartPA System Mute", 1, false);
+  SetControlBool("TERT_MI2S_RX_DL_HL Switch", 0, false);
   SetControlBool("TERT_MI2S_RX Audio Mixer MultiMedia1", 0, false);
 }
 
@@ -479,6 +485,7 @@ static int OpenAlsaPlayback(unsigned int* out_period_frames) {
       continue;
     }
 
+    LogMsg("I", "using %s (period %u frames)", path, period_size);
     *out_period_frames = period_size;
     return fd;
   }
