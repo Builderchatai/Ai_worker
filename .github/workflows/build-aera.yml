@@ -476,11 +476,11 @@ jobs:
           dst=AERA_16.0/device/xiaomi/miatoll
           # Build 50876321722 booted normally. Restore only the firmware/WLAN
           # files changed by 9ac7d29; keep its GPU and plugin diagnostics.
-          git -C device-tree fetch --depth=2 origin 9ac7d29
+          git -C device-tree fetch --depth=2 origin 9ac7d29f7ec1a054f121a4b0b542801bf6551c2f
           for f in BoardConfig.mk recovery/root/init.recovery.qcom.rc \
               recovery/root/system/bin/aera-wlan.sh recovery/root/ueventd.qcom.rc \
               recovery/root/vendor/etc/ueventd.rc; do
-            git -C device-tree show "9ac7d29^:$f" > "$dst/$f"
+            git -C device-tree show "9ac7d29f7ec1a054f121a4b0b542801bf6551c2f^:$f" > "$dst/$f"
           done
           rm -f "$dst/recovery/root/system/bin/aera-ipa.sh"
           ! grep -q 'firmware_class\.path=' "$dst/BoardConfig.mk"
