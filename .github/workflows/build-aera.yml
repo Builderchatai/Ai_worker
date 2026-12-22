@@ -399,7 +399,7 @@ jobs:
             "$dst/recovery/root/init.recovery.qcom.rc"
           echo "Restored bootable firmware baseline from 9ac7d29^"
 
-      - name: Apply miatoll recovery Wi-Fi, GPU and console fixes
+      - name: Apply miatoll recovery Wi-Fi, audio and console fixes
         shell: bash
         run: |
           set -euo pipefail
@@ -416,67 +416,21 @@ jobs:
           # system:system modem firmware. Give the recovery service that group.
           sed -i '/^service aera-tftp-server /,/^$/ s/^    group root$/    group root system/' \
             "$dst/recovery/root/init.recovery.wifi.rc"
-          install -D -m 0755 "$src/aera-gpu.sh" "$dst/recovery/root/system/bin/aera-gpu.sh"
           # Audio: wait for the ASoC sound card to register after ADSP/APR/SWR
           # come up instead of failing immediately with ENOENT on controlC0.
           install -D -m 0644 "$src/aera-audio-bridge.c" "$dst/aera-audio-bridge/aera-audio-bridge.c"
-          # Adreno EGL dlopens /vendor/lib64/egl/eglSubDriverAndroid.so (with its vendor
-          # display-mapper dependencies); without it eglInitialize() fails in recovery.
-          install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
-          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@2.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@2.0.so"
-          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@3.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@3.0.so"
-          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so"
-          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so"
-          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so"
-          # recovery's ld.config [recovery] namespace searches only /system/lib64.
-          # eglSubDriverAndroid.so (vendor/lib64/egl) needs these mapper deps
-          # from that namespace or eglInitialize() fails; keep both copies.
-          for lib in vendor.qti.hardware.display.mapper@2.0.so \
-                     vendor.qti.hardware.display.mapper@3.0.so \
-                     vendor.qti.hardware.display.mapper@4.0.so \
-                     vendor.qti.hardware.display.mapperextensions@1.0.so \
-                     vendor.qti.hardware.display.mapperextensions@1.1.so; do
-            install -D -m 0644 "$src/vendor/lib64/$lib" "$dst/recovery/root/system/lib64/$lib"
-          done
-          # Recovery's [recovery] ld.config namespace searches ONLY /system/lib64.
-          # libEGL_adreno.so dlopen()s "libGLESv2_adreno.so" by plain soname and
-          # libGLESv2_adreno.so dlopen()s "eglSubDriverAndroid.so"; with them only
-          # under /system/lib64/egl or /vendor/lib64/egl those lookups fail and
-          # eglInitialize() fails. Keep plain copies directly in /system/lib64.
-          for lib in libEGL_adreno.so libGLESv2_adreno.so; do
-            install -D -m 0644 "$dst/recovery/root/system/lib64/egl/$lib" "$dst/recovery/root/system/lib64/$lib"
-          done
-          install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
-          # eglInitialize() failed with EGL_BAD_ALLOC and logcat showed:
-          #   Adreno: InitializeGrallocModule: Mismatch on build configuration.
-          #   Failed to initialize gralloc1 or QTI Mapper Extension.
-          # eglSubDriverAndroid needs a gralloc1 module (libhardware "gralloc"),
-          # but recovery's [recovery] linker namespace only resolves sonames
-          # from /system/lib64, so the vendor gralloc.qcom.so could not load its
-          # QCOM dependencies. Ship gralloc.qcom.so plus its whole DT_NEEDED
-          # closure (libgralloccore/utils/qti/types, qdMetaData, gsl, graphics
-          # mapper/common HIDL libs) in /system/lib64 and the module itself in
-          # /system/lib64/hw under every name libhardware probes.
-          for lib in "$src"/gralloc/*.so; do
-            install -D -m 0644 "$lib" "$dst/recovery/root/system/lib64/$(basename "$lib")"
-          done
-          for name in gralloc.qcom.so gralloc.atoll.so gralloc.miatoll.so gralloc.default.so; do
-            install -D -m 0644 "$src/gralloc/hw/gralloc.qcom.so" "$dst/recovery/root/system/lib64/hw/$name"
-          done
-          test -s "$dst/recovery/root/system/lib64/libgralloccore.so"
-          test -s "$dst/recovery/root/system/lib64/hw/gralloc.qcom.so"
+          # SAFETY: do not add or replace any Adreno/gralloc/GPU libraries.
+          # Those experiments caused Mi-logo bootloops; keep the original
+          # known-bootable recovery graphics stack and software fallback.
           grep -q 'restart_modem' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'qcacld firmware path: /vendor/firmware' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'wait_growth wlfw_servers "$srv_before" 200' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'WLFW server still absent after modem restart' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'aera-cnss-daemon' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'aera-modem' "$dst/recovery/root/init.recovery.wifi.rc"
-          test -s "$dst/recovery/root/system/lib64/libGLESv2_adreno.so"
-          test -s "$dst/recovery/root/system/lib64/eglSubDriverAndroid.so"
           grep -q 'WaitForMixer(30000)' "$dst/aera-audio-bridge/aera-audio-bridge.c"
           grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
           grep -q 'strncmp(path, "sbin/", 5)' AERA_16.0/system/core/mkbootfs/mkbootfs.cpp
-          test -s "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
           # AERA's built-in Terminal opens a pseudoterminal; recovery init does not
           # mount devpts, so /dev/pts/N never appears and the shell exits immediately.
           rc="$dst/recovery/root/init.recovery.qcom.rc"
@@ -490,7 +444,7 @@ jobs:
           EOF
           fi
           grep -q 'mount devpts devpts /dev/pts' "$rc"
-          echo "Applied recovery Wi-Fi + busybox + GPU + console fixes (verified)"
+          echo "Applied safe recovery Wi-Fi + audio + console fixes; stock graphics preserved"
 
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'

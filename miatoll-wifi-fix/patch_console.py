@@ -11,7 +11,6 @@ UI = "AERA_16.0/bootable/recovery/aeraui/components/ui_components.hpp"
 TOOL = "AERA_16.0/bootable/recovery/aeraui/scenes/tool_scene.cpp"
 OP = "AERA_16.0/bootable/recovery/aeraui/scenes/operation_scene.cpp"
 TERM = "AERA_16.0/bootable/recovery/aeraui/platform/aera_terminal.cpp"
-GPU = "AERA_16.0/bootable/recovery/aeraui/core/gpu_renderer.cpp"
 
 
 def patch_log_view():
@@ -217,108 +216,52 @@ def patch_jail_proc_mount():
     print("patched", path)
 
 
-def patch_gpu_egl_diag():
-    """Log the EGL error and whether libEGL's plain-soname dlopens resolve.
-
-    Recovery's [recovery] linker namespace only searches /system/lib64, so
-    libEGL_adreno.so's dlopen("libGLESv2_adreno.so") and the subdriver lookup
-    fail unless those .so files also live directly in /system/lib64.
-    """
-    s = open(GPU).read()
-    old = ('    GpuLog(\n'
-           '                        "eglInitialize failed");\n')
-    if old not in s:
-        print("gpu egl diag: pattern absent (already patched?)")
-        return
-    # File-scope helper (this file has no stdio/stdlib includes of its own).
-    # Insert at the first include so it works regardless of the exact header
-    # list in the AERA source revision being built.
-    first_include = s.index('#include')
-    helper = (
-        '#include <cstdlib>\n'
-        '#include <cstdio>\n'
-        '/* Kernel/userspace state at the moment eglInitialize() fails. The\n'
-        '   aera-gpu.sh dump runs before EGL, so it cannot show the SMMU/kgsl\n'
-        '   error that the Adreno driver hits during the init itself. */\n'
-        'static void AeraGpuDumpDiag() {\n'
-        '  system("echo \'--- gpu: state at eglInitialize failure ---\' >> /tmp/recovery.log; "\n'
-        '         "echo -n \'gpu_model: \' >> /tmp/recovery.log; "\n'
-        '         "cat /sys/class/kgsl/kgsl-3d0/gpu_model >> /tmp/recovery.log 2>&1; "\n'
-        '         "dmesg | tail -160 >> /tmp/recovery.log 2>&1; "\n'
-        '         "echo \'--- gpu: logcat ---\' >> /tmp/recovery.log; "\n'
-        '         "logcat -d -t 250 2>/dev/null | grep -iE \'adreno|egl|kgsl|gralloc|ion|gmu\' | tail -80 >> /tmp/recovery.log");\n'
-        '}\n\n')
-    s = s[:first_include] + helper + s[first_include:]
-    new = ('    {\n'
-           '      EGLint (*get_error_fn)() = nullptr;\n'
-           '      LoadBootstrap(egl_library_, "eglGetError", &get_error_fn);\n'
-           '      GpuLog("eglInitialize failed: display=%p error=%#x",\n'
-           '             (void*)display,\n'
-           '             get_error_fn ? (unsigned)get_error_fn() : 0u);\n'
-           '      void* sub = dlopen("/vendor/lib64/egl/eglSubDriverAndroid.so",\n'
-           '                         RTLD_NOW | RTLD_GLOBAL);\n'
-           '      GpuLog("subdriver dlopen: %s", sub ? "ok" : dlerror());\n'
-           '      void* gles = dlopen("libGLESv2_adreno.so",\n'
-           '                          RTLD_NOW | RTLD_GLOBAL);\n'
-           '      GpuLog("plain libGLESv2 dlopen: %s", gles ? "ok" : dlerror());\n'
-           '      AeraGpuDumpDiag();\n'
-           '    }\n')
-    open(GPU, "w").write(s.replace(old, new, 1))
-    print("patched", GPU)
-
-
-def patch_gpu_egl_probe():
-    """Probe Adreno EGL in a forked child before using it in the UI process.
-
-    With the gralloc1 module now present, eglInitialize() gets much further
-    into the QCOM driver; if anything there crashes, the whole recovery UI
-    used to die with it (device sits on the Mi logo, no recovery.log is ever
-    written). Do the first eglInitialize() in a throwaway child: a segfault
-    or an init failure just means "keep the software renderer".
-    """
-    s = open(GPU).read()
-    anchor = '  EGLDisplay display = get_display(EGL_DEFAULT_DISPLAY);\n'
-    if anchor not in s:
-        print("gpu egl probe: anchor absent (already patched?)")
-        return
-    dump = '      AeraGpuDumpDiag();\n' if 'AeraGpuDumpDiag' in s else ''
-    probe = ('  {\n'
-             '    pid_t egl_probe_pid = fork();\n'
-             '    if (egl_probe_pid == 0) {\n'
-             '      EGLDisplay d = get_display(EGL_DEFAULT_DISPLAY);\n'
-             '      EGLint a = 0, b = 0;\n'
-             '      if (d == EGL_NO_DISPLAY || !initialize(d, &a, &b)) _exit(1);\n'
-             '      _exit(0);\n'
-             '    }\n'
-             '    int egl_probe_status = 0;\n'
-             '    bool egl_probe_done = false;\n'
-             '    for (int i = 0; i < 80 && egl_probe_pid > 0; ++i) {\n'
-             '      if (waitpid(egl_probe_pid, &egl_probe_status, WNOHANG) ==\n'
-             '          egl_probe_pid) { egl_probe_done = true; break; }\n'
-             '      usleep(100000);\n'
-             '    }\n'
-             '    if (egl_probe_pid > 0 && !egl_probe_done) {\n'
-             '      kill(egl_probe_pid, SIGKILL);\n'
-             '      waitpid(egl_probe_pid, &egl_probe_status, 0);\n'
-             '    }\n'
-             '    if (egl_probe_pid < 0 || !egl_probe_done ||\n'
-             '        !WIFEXITED(egl_probe_status) ||\n'
-             '        WEXITSTATUS(egl_probe_status) != 0) {\n'
-             '      GpuLog("EGL probe failed or crashed (status=%#x); "\n'
-             '             "keeping software renderer", egl_probe_status);\n'
-             + dump +
-             '      Shutdown();\n'
-             '      return false;\n'
-             '    }\n'
-             '    GpuLog("EGL probe succeeded in child process");\n'
-             '  }\n')
-    s = s.replace(anchor, probe + anchor, 1)
-    if '#include <sys/wait.h>' not in s:
-        first_include = s.index('#include')
-        s = (s[:first_include] + '#include <sys/wait.h>\n#include <signal.h>\n' +
-             s[first_include:])
-    open(GPU, "w").write(s)
-    print("patched", GPU)
+def patch_manual_wifi_button():
+    """Add a Wi-Fi screen shortcut that runs only the proven bring-up script."""
+    path = "AERA_16.0/bootable/recovery/aeraui/scenes/wifi_scene.cpp"
+    s = open(path).read()
+    if '#include <atomic>' not in s:
+        s = s.replace('#include <algorithm>',
+                      '#include <algorithm>\n#include <atomic>\n#include <cstdlib>\n#include <thread>', 1)
+    anchor = '''  Panel(settings, 32, kMainSheet);
+  Interactive(settings, kMainSelected);
+  lv_obj_set_style_border_width(settings, 1, 0);
+  lv_obj_set_style_border_color(settings, kMainLine, 0);
+  lv_obj_set_style_border_opa(settings, LV_OPA_30, 0);
+  lv_obj_set_style_radius(settings, 32, 0);
+'''
+    addition = anchor + '''  static std::atomic<bool> manual_wifi_running{false};
+  auto *manual_wifi = Button(screen, LV_SYMBOL_WIFI "  Run Wi-Fi Script", [state] {
+    if (manual_wifi_running.exchange(true)) {
+      Sheet(state->screen, "Wi-Fi script is already running",
+            "Wait for it to finish, then check Recovery log.");
+      return;
+    }
+    Sheet(state->screen, "Wi-Fi script started",
+          "Only aera-wlan.sh is running. Check Recovery log for progress.");
+    std::thread([] {
+      const int rc = std::system("/system/bin/sh /system/bin/aera-wlan.sh");
+      FILE *log = fopen("/tmp/recovery.log", "ae");
+      if (log) {
+        fprintf(log, "I:aera-wlan: manual shortcut finished (status=%d)\\n", rc);
+        fclose(log);
+      }
+      manual_wifi_running = false;
+    }).detach();
+  });
+  lv_obj_set_size(manual_wifi, 360, 104);
+  lv_obj_align(manual_wifi, LV_ALIGN_TOP_RIGHT, -440,
+               MobileDataEnabled() ? (landscape ? 190 : 244) : (landscape ? 184 : 232));
+  Panel(manual_wifi, 32, kMainSheet);
+  Interactive(manual_wifi, kMainSelected);
+  lv_obj_set_style_border_width(manual_wifi, 1, 0);
+  lv_obj_set_style_border_color(manual_wifi, kMainLine, 0);
+  lv_obj_set_style_border_opa(manual_wifi, LV_OPA_30, 0);
+  lv_obj_set_style_radius(manual_wifi, 32, 0);
+'''
+    assert anchor in s, "Wi-Fi settings button baseline not found"
+    open(path, "w").write(s.replace(anchor, addition, 1))
+    print("patched manual Wi-Fi shortcut", path)
 
 
 def patch_terminal():
@@ -347,6 +290,6 @@ if __name__ == "__main__":
     patch_operation_log()
     patch_browser_jail_log()
     patch_jail_proc_mount()
-    patch_gpu_egl_diag()
-    patch_gpu_egl_probe()
+    # Keep the stock graphics renderer. EGL/gralloc experiments bootloop miatoll.
+    patch_manual_wifi_button()
     patch_terminal()
