@@ -574,15 +574,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Download this run's artifacts
-        if: always()
-        uses: actions/download-artifact@v4
-        with:
-          pattern: '*-${{ github.run_id }}'
-          path: tg-artifacts
-          merge-multiple: true
-
-      - name: Send build info, download links and small files
+      - name: Send recovery image and original build zip links
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -646,25 +638,3 @@ jobs:
           MSG=$(printf '🧰 <b>Full build zip — miatoll (%s)</b>\n%s\n⬇️ <a href="%s">AERA-miatoll-%s-%s.zip</a> (all .img files + build.log)' \
             "$VARIANT" "$HEADER" "$ZIP_URL" "$VARIANT" "$RUN_ID")
           send_text "$MSG" 1
-
-          # 3) Small files (build log, kernel output, dtbo, etc.) as documents.
-          find tg-artifacts -type f -size +0c | while IFS= read -r f; do
-            size=$(stat -c '%s' "$f")
-            base=$(basename "$f")
-            case "$base" in
-              AERA-R1.0_*.img) continue ;;
-            esac
-            if (( size > 45000000 )); then
-              echo "skip $base ($size bytes > 45 MB)"
-              continue
-            fi
-            CAPTION=$(printf '📎 %s\n🕒 %s\n🆔 Run %s • %s\n🔗 %s' \
-              "$base" "$TIME" "$RUN_ID" "${SHA:0:8}" "$RUN_URL")
-            echo "sending $base ($size bytes)"
-            curl -sS -f -X POST "$API/sendDocument" \
-              -F "chat_id=$TELEGRAM_CHAT_ID" \
-              -F "parse_mode=HTML" \
-              -F "document=@$f" \
-              --form-string "caption=$CAPTION" \
-              || echo "sendDocument failed for $base (continuing)"
-          done
