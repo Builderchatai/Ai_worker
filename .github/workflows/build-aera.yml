@@ -665,22 +665,33 @@ jobs:
             "$TIME" "$RUN_ID" "${SHA:0:8}" "$RUN_URL")
 
           send_text() {
-            curl -sS -f -X POST "$API/sendMessage" \
+            local resp mid
+            resp=$(curl -sS -f -X POST "$API/sendMessage" \
               -d "chat_id=$TELEGRAM_CHAT_ID" \
               -d "parse_mode=HTML" \
               -d "disable_web_page_preview=true" \
-              --data-urlencode "text=$1" || echo "sendMessage failed (continuing)"
+              --data-urlencode "text=$1") || { echo "sendMessage failed (continuing)"; return 0; }
+            # Pin the message when asked (bot needs the pin_messages permission).
+            if [ "${2:-0}" = "1" ]; then
+              mid=$(printf '%s' "$resp" | jq -r '.result.message_id // empty')
+              if [ -n "$mid" ]; then
+                curl -sS -f -X POST "$API/pinChatMessage" \
+                  -d "chat_id=$TELEGRAM_CHAT_ID" \
+                  -d "message_id=$mid" \
+                  -d "disable_notification=true" || echo "pinChatMessage failed (continuing)"
+              fi
+            fi
           }
 
           # 1) Recovery image (big file -> link, Telegram bots cap at 50 MB).
           MSG=$(printf '📀 <b>AERA Recovery R1.0 — miatoll (%s)</b>\n%s\n⬇️ <a href="%s">Recovery image: AERA-R1.0_%s-Stable-Unofficial-miatoll.img</a> (128 MiB, flash this)\n<i>GitHub login required for artifact downloads.</i>' \
             "$VARIANT" "$HEADER" "$IMG_URL" "$VARIANT")
-          send_text "$MSG"
+          send_text "$MSG" 1
 
           # 2) Full build zip as a separate message.
           MSG=$(printf '🧰 <b>Full build zip — miatoll (%s)</b>\n%s\n⬇️ <a href="%s">AERA-miatoll-%s-%s.zip</a> (all .img files + build.log)' \
             "$VARIANT" "$HEADER" "$ZIP_URL" "$VARIANT" "$RUN_ID")
-          send_text "$MSG"
+          send_text "$MSG" 1
 
           # 3) Small files (build log, kernel output, dtbo, etc.) as documents.
           find tg-artifacts -type f -size +0c | while IFS= read -r f; do
