@@ -208,21 +208,16 @@ jobs:
         # LCT helper services onto Imperial-X. Keep the rest of Imperial-X.
         bash "${RUNNER_TEMP}/${TOUCHSCREEN_PORT_INSTALLER}" "$PWD"
 
-        # AERA recovery: let Wi-Fi come up without IPA. icnss reads
-        # qcom,smmu-s1-bypass at probe and sets DOMAIN_ATTR_S1_BYPASS, so
-        # qcacld's cds_smmu_mem_map_setup() takes the "wlan_smmu_enabled=false"
-        # path and succeeds instead of comparing against the IPA SMMU state and
-        # bailing out with -14 ("SMMU mismatch; IPA:disabled, WLAN:enabled").
-        # ipa_fws is OFFLINING in recovery because it needs the modem up, which
-        # only happens from recovery userspace.
-        DT=arch/arm64/boot/dts/qcom/atoll.dtsi
-        if ! grep -q 'qcom,smmu-s1-bypass' "$DT"; then
-          awk '{ print } /compatible = "qcom,icnss";/ { print "\t\tqcom,smmu-s1-bypass;" }' \
-            "$DT" > "$DT.aera-new"
-          mv "$DT.aera-new" "$DT"
-          echo "patched $DT with qcom,smmu-s1-bypass"
-        fi
-        grep -n -A3 'compatible = "qcom,icnss";' "$DT"
+        # AERA recovery does not use WLAN IPA offload. Passing ipa_present=false
+        # makes qcacld keep its normal WLAN SMMU mapping but skip the IPA/WLAN
+        # SMMU equality check that otherwise returns -14 while ipa_fws is offline.
+        # This avoids both early IPA firmware loading and the experimental
+        # qcom,smmu-s1-bypass DT change; Android's kernel is not affected.
+        HDD=drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_driver_ops.c
+        sed -i 's/cds_smmu_mem_map_setup(qdf_dev, ucfg_ipa_is_present())/cds_smmu_mem_map_setup(qdf_dev, false)/' "$HDD"
+        grep -q 'cds_smmu_mem_map_setup(qdf_dev, false)' "$HDD"
+        ! grep -q 'qcom,smmu-s1-bypass' arch/arm64/boot/dts/qcom/atoll.dtsi
+        grep -n -A4 'cds_smmu_mem_map_setup(qdf_dev' "$HDD"
 
         # ---- apply optional patches ----
         if [ -n "$PATCH_DIR" ]; then
