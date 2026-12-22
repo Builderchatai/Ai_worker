@@ -27,13 +27,13 @@ service aera-wlan-down /system/bin/sh /system/bin/aera-wlan.sh down
     group root
     seclabel u:r:recovery:s0
 
-service aera-pm-service /system/bin/sh /system/bin/aera-wlan-helper.sh pm-service /system/bin/pm-service
+service aera-pm-service /system/bin/sh /system/bin/aera-wlan-helper.sh pm-service /vendor/bin/pm-service
     disabled
     user root
     group root
     seclabel u:r:recovery:s0
 
-service aera-pm-proxy /system/bin/sh /system/bin/aera-wlan-helper.sh pm-proxy /system/bin/pm-proxy
+service aera-pm-proxy /system/bin/sh /system/bin/aera-wlan-helper.sh pm-proxy /vendor/bin/pm-proxy
     disabled
     user root
     group root

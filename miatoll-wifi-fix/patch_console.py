@@ -179,6 +179,19 @@ def patch_operation_log():
     print("patched", OP)
 
 
+def patch_browser_jail_log():
+    """Capture the browser plugin's stderr in recovery.log too."""
+    path = "AERA_16.0/bootable/recovery/aeraui/features/browser/jail_main.cpp"
+    s = open(path).read()
+    old = ("  if (retroarch || doom || media || recorder || telegram ||\n"
+           "      streams_media || streams_engine) {\n")
+    new = ("  if (browser || retroarch || doom || media || recorder || telegram ||\n"
+           "      streams_media || streams_engine) {\n")
+    assert old in s, "jail stderr hook condition not found"
+    open(path, "w").write(s.replace(old, new, 1))
+    print("patched", path)
+
+
 def patch_terminal():
     s = open(TERM).read()
     old = """      setenv("TERM", "xterm-256color", 1);
@@ -203,4 +216,5 @@ if __name__ == "__main__":
     patch_log_view()
     patch_tools_log()
     patch_operation_log()
+    patch_browser_jail_log()
     patch_terminal()

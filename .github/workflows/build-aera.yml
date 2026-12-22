@@ -346,6 +346,29 @@ jobs:
           open(p, "w").write(s.replace(old, new, 1))
           print("patched", p)
 
+          p = "AERA_16.0/system/core/mkbootfs/mkbootfs.cpp"
+          s = open(p).read()
+          old = """    if (S_ISREG(s->st_mode) || S_ISDIR(s->st_mode) || S_ISLNK(s->st_mode)) {
+                  s->st_rdev = 0;
+              }
+          }"""
+          new = """    // AERA recovery ships busybox, bash, magiskboot, zip, zstd and other helpers
+              // in /sbin. The compiled-in fs_config table has no /sbin rule and defaults
+              // unmatched files to 0644; force 0755 so they are executable in the ramdisk.
+              if (!strcmp(path, "sbin") || strncmp(path, "sbin/", 5) == 0) {
+                  s->st_uid = 0;
+                  s->st_gid = 0;
+                  s->st_mode = (s->st_mode & S_IFMT) | 0755;
+              }
+              if (S_ISREG(s->st_mode) || S_ISDIR(s->st_mode) || S_ISLNK(s->st_mode)) {
+                  s->st_rdev = 0;
+              }
+          }"""
+          if old not in s:
+              raise SystemExit("mkbootfs fix_stat pattern not found in " + p)
+          open(p, "w").write(s.replace(old, new, 1))
+          print("patched", p)
+
           PY
 
       - name: Add miatoll device tree
@@ -376,36 +399,40 @@ jobs:
             "$dst/recovery/root/init.recovery.qcom.rc"
           echo "Restored bootable firmware baseline from 9ac7d29^"
 
-      - name: Apply miatoll recovery Wi-Fi fixes (irsc_util, pm-service, complete RFS tree)
+      - name: Apply miatoll recovery Wi-Fi, GPU and console fixes
         shell: bash
         run: |
           set -euo pipefail
           dst=AERA_16.0/device/xiaomi/miatoll
           src=build-fixes/miatoll-wifi-fix
-          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/system/bin/irsc_util"
-          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/system/bin/pm-service"
-          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/system/bin/pm-proxy"
+          # Wi-Fi modem/peripheral helpers live in /vendor/bin. Binaries in /system/bin
+          # use recovery's restricted ld.config namespace and cannot load
+          # /vendor/lib64/libperipheral_client.so; /vendor/bin works like cnss-daemon.
+          install -D -m 0755 "$src/bin/irsc_util" "$dst/recovery/root/vendor/bin/irsc_util"
+          install -D -m 0755 "$src/bin/pm-service" "$dst/recovery/root/vendor/bin/pm-service"
+          install -D -m 0755 "$src/bin/pm-proxy" "$dst/recovery/root/vendor/bin/pm-proxy"
           install -D -m 0644 "$src/etc/sec_config" "$dst/recovery/root/vendor/etc/sec_config"
           install -D -m 0755 "$src/aera-wlan.sh" "$dst/recovery/root/system/bin/aera-wlan.sh"
           install -D -m 0755 "$src/aera-wlan-helper.sh" "$dst/recovery/root/system/bin/aera-wlan-helper.sh"
           install -D -m 0644 "$src/init.recovery.wifi.rc" "$dst/recovery/root/init.recovery.wifi.rc"
+          install -D -m 0755 "$src/aera-gpu.sh" "$dst/recovery/root/system/bin/aera-gpu.sh"
+          # Adreno EGL dlopens /vendor/lib64/egl/eglSubDriverAndroid.so (with its vendor
+          # display-mapper dependencies); without it eglInitialize() fails in recovery.
+          install -D -m 0644 "$src/vendor/lib64/egl/eglSubDriverAndroid.so" "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
+          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@2.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@2.0.so"
+          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@3.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@3.0.so"
+          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so"
+          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so"
+          install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so"
           grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
+          grep -q '/vendor/bin/pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
-          grep -q 'irsc_util /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
-
-          # The busybox flag is already exported by vendorsetup.sh; keep it
-          # asserted so a future sync cannot silently drop it. On its own it
-          # is not enough: mkbootfs fs_config() gives every /sbin/* file mode
-          # 0644 because android_files has no /sbin rule, so busybox lands in
-          # the ramdisk non-executable and plugin downloads/helpers fail.
+          grep -q '/vendor/bin/irsc_util /vendor/etc/sec_config' "$dst/recovery/root/system/bin/aera-wlan.sh"
           grep -q 'export AERA_USE_BUSYBOX_BINARY=1' "$dst/vendorsetup.sh"
-          install -D -m 0644 "$src/config.fs" "$dst/config.fs"
-          if ! grep -q 'TARGET_FS_CONFIG_GEN.*config.fs' "$dst/BoardConfig.mk"; then
-            printf '\n# Make recovery /sbin helpers (busybox, bash, magiskboot, zip, ...)\n# executable in the ramdisk; mkbootfs defaults unmatched files to 0644.\nTARGET_FS_CONFIG_GEN += $(DEVICE_PATH)/config.fs\n' >> "$dst/BoardConfig.mk"
-          fi
-          grep -q '^\[sbin/\*\]' "$dst/config.fs"
-          # AERA's built-in Terminal opens a pseudoterminal; recovery init does
-          # not mount devpts, so /dev/pts/N never appears and the shell exits.
+          grep -q 'strncmp(path, "sbin/", 5)' AERA_16.0/system/core/mkbootfs/mkbootfs.cpp
+          test -s "$dst/recovery/root/vendor/lib64/egl/eglSubDriverAndroid.so"
+          # AERA's built-in Terminal opens a pseudoterminal; recovery init does not
+          # mount devpts, so /dev/pts/N never appears and the shell exits immediately.
           rc="$dst/recovery/root/init.recovery.qcom.rc"
           if ! grep -q 'mount devpts devpts /dev/pts' "$rc"; then
             cat >> "$rc" <<'EOF'
@@ -413,11 +440,11 @@ jobs:
           # AERA Terminal/console pseudoterminal support.
           on init
               mkdir /dev/pts 0755 root root
-              mount devpts devpts /dev/pts mode=600,noexec,nosuid
+              mount devpts devpts /dev/pts mode=600 noexec nosuid
           EOF
           fi
           grep -q 'mount devpts devpts /dev/pts' "$rc"
-          echo "Applied recovery Wi-Fi + executable /sbin busybox fixes (verified)"
+          echo "Applied recovery Wi-Fi + busybox + GPU + console fixes (verified)"
 
       - name: Stage Erabous kernel for FBEv2
         if: inputs.fbe_variant == 'FBEv2'

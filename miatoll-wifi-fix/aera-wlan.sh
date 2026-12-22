@@ -32,6 +32,7 @@ PERSIST_DEV=/dev/block/bootdevice/by-name/persist
 RFS=/vendor/rfs/msm/mpss
 HELPERS=/tmp/aera-wlan/helpers.log
 TMP=/tmp/aera-wlan
+export LD_LIBRARY_PATH=/vendor/lib64:/vendor/lib:/system/lib64:/system/lib:/sbin
 MOUNTED_FLAG=$TMP/.modem_mounted
 PERSIST_FLAG=$TMP/.persist_mounted
 ICNSS_DEV=18800000.qcom,icnss
@@ -289,8 +290,8 @@ wlan_up() {
 
         # Program the modem's IRSC rules before the modem is brought online.
         {
-            echo "=== start irsc-util: /system/bin/irsc_util /vendor/etc/sec_config"
-            /system/bin/irsc_util /vendor/etc/sec_config
+            echo "=== start irsc-util: /vendor/bin/irsc_util /vendor/etc/sec_config"
+            /vendor/bin/irsc_util /vendor/etc/sec_config
             echo "=== irsc-util rc=$?"
         } >> $HELPERS 2>&1
         log "irsc_util done"
