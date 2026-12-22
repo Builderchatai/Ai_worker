@@ -37,7 +37,7 @@ def patch_log_view():
   if (!file) return "Recovery log is not available yet.";
   fseek(file, 0, SEEK_END);
   const long length = ftell(file);
-  const long window = 128 * 1024;
+  const long window = 48 * 1024;
   const long want = length > window ? window : (length > 0 ? length : 0);
   const long start = length > want ? length - want : 0;
   fseek(file, start, SEEK_SET);
@@ -56,7 +56,8 @@ def patch_log_view():
   while (pos < result.size()) {
     size_t end = result.find('\\n', pos);
     if (end == std::string::npos) end = result.size();
-    const std::string line = result.substr(pos, end - pos);
+    std::string line = result.substr(pos, end - pos);
+    if (!line.empty() && line.back() == '\\r') line.pop_back();
     const bool noisy =
         line.find("TWFunc::Set_Brightness:") != std::string::npos ||
         line.find("matches was ") != std::string::npos ||
@@ -70,7 +71,7 @@ def patch_log_view():
   return filtered.empty() ? "No output yet." : filtered;
 }
 
-inline const char *RecoveryLogLineColor(const std::string &line) {
+inline lv_color_t RecoveryLogLineColor(const std::string &line) {
   if (line.rfind("E:", 0) == 0 ||
       line.find("FAILED") != std::string::npos ||
       line.find("failed") != std::string::npos ||
@@ -78,17 +79,17 @@ inline const char *RecoveryLogLineColor(const std::string &line) {
       line.find("error") != std::string::npos ||
       line.find("Unable") != std::string::npos ||
       line.find("cannot") != std::string::npos)
-    return "#FF7B72";
+    return lv_color_hex(0xFF7B72);
   if (line.rfind("W:", 0) == 0 ||
       line.find("warning") != std::string::npos ||
       line.find("Warning") != std::string::npos)
-    return "#F2CC60";
+    return lv_color_hex(0xF2CC60);
   if (line == "Done!" || line.rfind("Process ended with no errors", 0) == 0 ||
       line.find("Process ended with no errors") != std::string::npos)
-    return "#7EE787";
-  if (line.rfind("I:", 0) == 0) return "#A5D6FF";
-  if (line.rfind("D:", 0) == 0) return "#8B949E";
-  return "#E6EDF3";
+    return lv_color_hex(0x7EE787);
+  if (line.rfind("I:", 0) == 0) return lv_color_hex(0xA5D6FF);
+  if (line.rfind("D:", 0) == 0) return lv_color_hex(0x8B949E);
+  return lv_color_hex(0xE6EDF3);
 }
 
 inline void BuildRecoveryLogView(lv_obj_t *container) {
@@ -97,43 +98,44 @@ inline void BuildRecoveryLogView(lv_obj_t *container) {
   lv_obj_add_flag(container, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_scroll_dir(container, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(container, LV_SCROLLBAR_MODE_ACTIVE);
+  lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_bg_color(container, lv_color_hex(0x0D1117), 0);
   lv_obj_set_style_bg_opa(container, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(container, 22, 0);
   lv_obj_set_style_border_width(container, 1, 0);
   lv_obj_set_style_border_color(container, lv_color_hex(0x30363D), 0);
-  lv_obj_set_style_pad_all(container, 28, 0);
-  lv_obj_set_style_pad_bottom(container, 40, 0);
+  lv_obj_set_style_pad_all(container, 24, 0);
+  lv_obj_set_style_pad_row(container, 6, 0);
+  lv_obj_set_style_pad_bottom(container, 36, 0);
   const std::string text = ReadLog();
-  std::string colored;
-  colored.reserve(text.size() + text.size() / 8 + 64);
+  size_t total_lines = 0;
+  for (char c : text) if (c == '\\n') ++total_lines;
+  size_t skip = total_lines > 180 ? total_lines - 180 : 0;
   size_t pos = 0;
+  size_t shown = 0;
   while (pos < text.size()) {
     size_t end = text.find('\\n', pos);
     if (end == std::string::npos) end = text.size();
     std::string line = text.substr(pos, end - pos);
-    if (!line.empty() && line.back() == '\\r') line.pop_back();
-    for (char &character : line) {
-      if (character == '#') character = ' ';
-    }
-    if (!line.empty()) {
-      colored += RecoveryLogLineColor(line);
-      colored += ' ';
-      colored += line;
-      colored += '#';
-      colored += '\\n';
-    }
     pos = end + (end < text.size() ? 1 : 0);
+    if (skip) { --skip; continue; }
+    if (line.empty()) continue;
+    for (char &c : line)
+      if (static_cast<unsigned char>(c) < 0x20 && c != '\\t') c = ' ';
+    auto *label = lv_label_create(container);
+    lv_label_set_text(label, line.c_str());
+    lv_obj_set_style_text_font(label, UiFont(&lv_font_montserrat_24), 0);
+    lv_obj_set_style_text_color(label, RecoveryLogLineColor(line), 0);
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    ++shown;
   }
-  if (colored.empty()) colored = "No output yet.\\n";
-  auto *label = lv_label_create(container);
-  lv_label_set_recolor(label, true);
-  lv_label_set_text(label, colored.c_str());
-  lv_obj_set_width(label, LV_PCT(100));
-  lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-  lv_obj_set_style_text_font(label, UiFont(&lv_font_montserrat_24), 0);
-  lv_obj_set_style_text_line_space(label, 6, 0);
-  lv_obj_set_style_text_color(label, lv_color_hex(0xE6EDF3), 0);
+  if (shown == 0) {
+    auto *label = lv_label_create(container);
+    lv_label_set_text(label, "No output yet.");
+    lv_obj_set_style_text_font(label, UiFont(&lv_font_montserrat_24), 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(0xE6EDF3), 0);
+  }
   lv_obj_update_layout(container);
 }"""
     assert old in s, "ReadLog baseline not found in " + UI
@@ -192,6 +194,28 @@ def patch_browser_jail_log():
     print("patched", path)
 
 
+def patch_jail_proc_mount():
+    """Miatoll's 5.15 Erabous kernel has no procfs subset=pid support.
+
+    mount(proc, ..., "hidepid=2,subset=pid") returns EINVAL, libminijail's
+    mount_one() fails and the jail dies with MINIJAIL_ERR_MOUNT (251) before
+    exec — which is why every plugin showed "ended (signal=0 exit=251)".
+    hidepid=2 alone is accepted by this kernel.
+    """
+    path = "AERA_16.0/bootable/recovery/aeraui/features/browser/jail_main.cpp"
+    s = open(path).read()
+    old = ('  const char *proc_options =\n'
+           '      SupportsProcSubsetPid() ? "hidepid=2,subset=pid" : "hidepid=2";\n')
+    new = ('  // MIATOLL/Erabous 5.15: subset=pid is rejected with EINVAL, which\n'
+           '  // fails minijail mount_one() with MINIJAIL_ERR_MOUNT (251) for every\n'
+           '  // plugin. hidepid=2 is supported; keep the probe referenced.\n'
+           '  (void)SupportsProcSubsetPid;\n'
+           '  const char *proc_options = "hidepid=2";\n')
+    assert old in s, "proc_options block not found in " + path
+    open(path, "w").write(s.replace(old, new, 1))
+    print("patched", path)
+
+
 def patch_terminal():
     s = open(TERM).read()
     old = """      setenv("TERM", "xterm-256color", 1);
@@ -217,4 +241,5 @@ if __name__ == "__main__":
     patch_tools_log()
     patch_operation_log()
     patch_browser_jail_log()
+    patch_jail_proc_mount()
     patch_terminal()

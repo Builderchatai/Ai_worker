@@ -263,141 +263,121 @@ wait_wlan0() {
     return 1
 }
 
+kill_wifi_daemons() {
+    for _name in qrtr-ns rmt_storage pd-mapper tftp_server pm-service pm-proxy cnss-daemon; do
+        _pids=$(pidof $_name 2>/dev/null)
+        [ -n "$_pids" ] && kill -9 $_pids 2>/dev/null
+    done
+}
+
+stop_wifi_services() {
+    for _svc in aera-wlan-down aera-cnss-daemon aera-pm-service aera-pm-proxy \
+        aera-tftp-server aera-pd-mapper aera-modem aera-rmt-storage aera-qrtr-ns; do
+        [ "$_svc" = "aera-wlan-down" ] && [ "$1" = "keepdown" ] && continue
+        setprop ctl.stop $_svc 2>/dev/null
+    done
+}
+
+# Mirror of the on-device working test_wifi.sh sequence:
+#   stop stale helpers -> mount modem world-readable -> RFS tree -> irsc_util ->
+#   qrtr-ns/rmt_storage/pd-mapper/tftp_server -> pm-service/pm-proxy ->
+#   boot modem (init aera-modem) -> firmware_class=/vendor/firmware ->
+#   cnss-daemon -> 'ON' to /dev/wlan -> wait for wlan0.
+# The helpers are started as direct background processes (copied to /tmp so
+# the recovery ld.config namespace resolves /vendor/lib64 exactly like the
+# proven test), not as init services.
 wlan_up() {
     svc_wait aera-wlan-down running 1 && svc_wait aera-wlan-down stopped 50
 
-    mkdir -p $TMP /tmp/recovery/sockets
-    chmod 0777 /tmp/recovery /tmp/recovery/sockets
+    mkdir -p $TMP /tmp/recovery/sockets $TMP/bin
+    chmod 0777 /tmp/recovery /tmp/recovery/sockets $TMP $TMP/bin
 
-    if [ "$(getprop init.svc.aera-modem)" != "running" ]; then
-        if ! mount_modem; then
-            log "cannot mount $MODEM_DEV on $FW_MNT, giving up"
-            return 1
-        fi
-        if mount_persist; then
-            log "persist mounted at /persist"
-        else
-            log "warning: could not mount persist at /persist"
-        fi
-        prepare_rfs
-        [ -f $FW_MNT/image/wlanmdsp.mbn ] || log "wlanmdsp.mbn not found in $FW_MNT/image"
-        [ -f $FW_MNT/image/modem.mdt ] || log "modem.mdt not found in $FW_MNT/image"
-        # The kernel firmware loader needs the path; recovery has nothing set it
-        echo "$FW_MNT/image" > /sys/module/firmware_class/parameters/path 2>/dev/null
-        log "firmware path: $(cat /sys/module/firmware_class/parameters/path 2>/dev/null)"
-
-        setprop persist.vendor.pd_locater_debug 1 2>/dev/null
-
-        # Program the modem's IRSC rules before the modem is brought online.
-        {
-            echo "=== start irsc-util: /vendor/bin/irsc_util /vendor/etc/sec_config"
-            /vendor/bin/irsc_util /vendor/etc/sec_config
-            echo "=== irsc-util rc=$?"
-        } >> $HELPERS 2>&1
-        log "irsc_util done"
-
-        setprop ctl.start aera-qrtr-ns
-        svc_wait aera-qrtr-ns running 25 || log "qrtr-ns did not start"
-        setprop ctl.start aera-rmt-storage
-        setprop ctl.start aera-pd-mapper
-        setprop ctl.start aera-tftp-server
-        svc_wait aera-rmt-storage running 25 || log "rmt_storage did not start"
-        svc_wait aera-pd-mapper running 25 || log "pd-mapper did not start"
-        svc_wait aera-tftp-server running 25 || log "tftp_server did not start"
-        # Both bind their QRTR services a moment after init reports the
-        # process as running; the modem asks for its PD definitions as soon
-        # as it boots.
-        sleep 1
-
-        # pm-service/pm-proxy must be up before the modem boots: they own the
-        # service-notifier client for msm/modem/wlan_pd, and without them the
-        # modem never announces wlan_pd or its WLFW QMI service (return 180).
-        setprop ctl.start aera-pm-service
-        svc_wait aera-pm-service running 25 || log "pm-service did not start"
-        sleep 0.5
-        setprop ctl.start aera-pm-proxy
-        sleep 0.5
+    if [ "$(getprop init.svc.aera-modem)" = "running" ] && [ -e /sys/class/net/wlan0 ]; then
+        log "wlan0 already present"
+        return 0
     fi
 
-    # cnss-daemon binds a pathname socket in /data/vendor/wifi/sockets.
-    # Left on persistent /data it is root-owned and unlabeled, so after
-    # rebooting to Android the ROM's cnss-daemon hits EADDRINUSE and SELinux
-    # refuses its unlink, leaving Wi-Fi permanently off. Clear any stale
-    # socket, then hide the directory behind a tmpfs so nothing survives a
-    # recovery session (even an unclean reboot).
-    mkdir -p /data/vendor/wifi/sockets 2>/dev/null
-    if grep -q ' /data ' /proc/mounts; then
-        rm -f /data/vendor/wifi/sockets/cnss_user_server /data/vendor/wifi/sockets/cnss_user_client
-        if ! grep -q ' /data/vendor/wifi/sockets ' /proc/mounts; then
-            mount -t tmpfs -o mode=0777,size=1m tmpfs /data/vendor/wifi/sockets 2>/dev/null || \
-                log "warning: could not tmpfs-mount /data/vendor/wifi/sockets"
-        fi
-        chmod 0777 /data/vendor/wifi/sockets 2>/dev/null
+    # 1) stop any stale AERA services / daemons from an earlier attempt
+    stop_wifi_services keepdown
+    kill_wifi_daemons
+    sleep 1
+
+    # 2) mount modem firmware world-readable (tftp_server runs as uid 2903)
+    umount $FW_MNT 2>/dev/null
+    mkdir -p $FW_MNT /firmware 2>/dev/null
+    if ! mount -t vfat -o ro,shortname=lower,dmask=0222,fmask=0333 $MODEM_DEV $FW_MNT; then
+        log "cannot mount $MODEM_DEV on $FW_MNT, giving up"
+        return 1
+    fi
+    touch $MOUNTED_FLAG
+    ln -sfn $FW_MNT/image /firmware/image 2>/dev/null
+    if mount_persist; then
+        log "persist mounted at /persist"
     else
-        log "warning: /data not mounted, cnss socket may persist"
+        log "warning: could not mount persist at /persist"
     fi
+    prepare_rfs
+    [ -f $FW_MNT/image/wlanmdsp.mbn ] || log "wlanmdsp.mbn not found in $FW_MNT/image"
 
-    # The WLFW sequence on Android (kernel logcat from this very phone):
-    #   13:29:28.395  modem start
-    #   13:29:30.460  modem: Brought out of reset
-    #   13:29:30.498  cnss-daemon: wlfw_service_request: Start the pthread
-    #   13:29:30.717  memshare_alloc ... 5242880   (modem's wlan PD)
-    #   13:29:31.445  icnss_qmi: QMI Server Connected
-    #   13:29:36.318  icnss: WLAN FW is ready
-    # The modem goes first, cnss-daemon right after it, and the WLFW server
-    # appears about a second later. The R1.0/current recovery logs show the
-    # daemon's lookup happening *before* the modem is out of reset and the WLFW
-    # server never appearing at all, so mirror Android's order here.
-    if [ "$(getprop init.svc.aera-modem)" != "running" ]; then
-        setprop ctl.start aera-modem
-        log "modem start requested"
-        # Opening /dev/subsys_modem runs pil_boot() before open() returns, so
-        # the modem is ONLINE only after modem.mdt and modem.bXX were loaded.
-        local mi=0
-        while [ $mi -lt 225 ]; do
-            [ "$(modem_state)" = "ONLINE" ] && break
-            if [ "$(getprop init.svc.aera-modem)" = "stopped" ]; then
-                log "aera-modem exited before modem came online"
-                dump_wlan_diag "modem service exited"
-                return 1
-            fi
-            sleep 0.2
-            mi=$((mi + 1))
-        done
-        if [ "$(modem_state)" != "ONLINE" ]; then
-            log "modem did not reach ONLINE (state=$(modem_state))"
-            dump_wlan_diag "modem offline"
+    # 3) helper binaries from /tmp (same as working test script)
+    cp -f /vendor/bin/irsc_util /vendor/bin/pm-service /vendor/bin/pm-proxy $TMP/bin/ 2>/dev/null
+    chmod 0755 $TMP/bin/* 2>/dev/null
+    IRSC=$TMP/bin/irsc_util; [ -x "$IRSC" ] || IRSC=/vendor/bin/irsc_util
+    PMS=$TMP/bin/pm-service; [ -x "$PMS" ] || PMS=/vendor/bin/pm-service
+    PMP=$TMP/bin/pm-proxy; [ -x "$PMP" ] || PMP=/vendor/bin/pm-proxy
+
+    setprop persist.vendor.pd_locater_debug 1 2>/dev/null
+    {
+        echo "=== start irsc-util: $IRSC /vendor/etc/sec_config"
+        "$IRSC" /vendor/etc/sec_config
+        echo "=== irsc-util rc=$?"
+    } >> $HELPERS 2>&1
+    log "irsc_util done"
+
+    # 4) transport + peripheral-manager daemons (direct, like test script)
+    ( /system/bin/qrtr-ns -f > $TMP/qrtr.log 2>&1 & )
+    sleep 0.5
+    ( /system/bin/rmt_storage > $TMP/rmt.log 2>&1 & )
+    ( /system/bin/pd-mapper > $TMP/pd.log 2>&1 & )
+    ( /system/bin/tftp_server > $TMP/tftp.log 2>&1 & )
+    sleep 1
+    ( "$PMS" > $TMP/pm-service.log 2>&1 & )
+    sleep 0.5
+    ( "$PMP" > $TMP/pm-proxy.log 2>&1 & )
+    sleep 0.5
+    log "daemons: qrtr=$(pidof qrtr-ns) rmt=$(pidof rmt_storage) pd=$(pidof pd-mapper) tftp=$(pidof tftp_server) pm=$(pidof pm-service) pmproxy=$(pidof pm-proxy)"
+
+    # 5) boot modem via init service (holds /dev/subsys_modem open)
+    setprop ctl.start aera-modem
+    log "modem start requested"
+    local mi=0
+    while [ $mi -lt 225 ]; do
+        [ "$(modem_state)" = "ONLINE" ] && break
+        if [ "$(getprop init.svc.aera-modem)" = "stopped" ]; then
+            log "aera-modem exited before modem came online"
+            dump_wlan_diag "modem service exited"
             return 1
         fi
-        log "modem ONLINE"
+        sleep 0.2
+        mi=$((mi + 1))
+    done
+    if [ "$(modem_state)" != "ONLINE" ]; then
+        log "modem did not reach ONLINE (state=$(modem_state))"
+        dump_wlan_diag "modem offline"
+        return 1
     fi
+    log "modem ONLINE"
 
-    # qcacld (built into this kernel) reads /vendor/firmware/wlan/qca_cld/
-    # WCNSS_qcom_cfg.ini as soon as icnss reports "WLAN FW is ready". Android
-    # always has /vendor mounted; recovery ships that file in the ramdisk, so
-    # point the loader there now that the modem firmware has been loaded.
+    # 6) qcacld firmware path, then cnss-daemon, then ON (test order)
     if [ -f /vendor/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini ]; then
         echo /vendor/firmware > /sys/module/firmware_class/parameters/path 2>/dev/null
         log "qcacld firmware path: /vendor/firmware"
     else
         log "warning: WCNSS_qcom_cfg.ini missing, qcacld may fail to start"
     fi
-
-    local pd_before=$(pd_allocations)
-    local srv_before=$(wlfw_servers)
-
-    if [ "$(getprop init.svc.aera-cnss-daemon)" != "running" ]; then
-        local cnss_before=$(cnss_starts)
-        setprop ctl.start aera-cnss-daemon
-        svc_wait aera-cnss-daemon running 25 || log "cnss-daemon did not start"
-        wait_cnss_client "$cnss_before" 40 && log "cnss WLFW pthread up" || \
-            log "warning: cnss WLFW pthread missing"
-    fi
-
-    # Tell /dev/wlan to power on the WLAN driver (same 3-byte NUL string
-    # the working recovery test wrote). Run it in the background so a blocking
-    # character-device write cannot stall the bring-up script.
+    ( /vendor/bin/cnss-daemon -n -l > $TMP/cnss.log 2>&1 & )
     sleep 3
+    log "cnss-daemon pid=$(pidof cnss-daemon)"
     if [ -e /dev/wlan ]; then
         ( printf 'ON\000' > /dev/wlan ) 2>/dev/null &
         log "wrote ON to /dev/wlan"
@@ -405,51 +385,30 @@ wlan_up() {
         log "warning: /dev/wlan missing"
     fi
 
-    # A fresh WLFW lookup from the daemon is what starts the modem's wlan PD.
-    if ! wait_growth wlfw_servers "$srv_before" 200; then
-        log "no WLFW server 20s after modem ONLINE (pd-alloc=$(pd_allocations))"
-        cnss_cycle
-        if ! wait_growth wlfw_servers "$srv_before" 100; then
-            log "still no WLFW server after a cnss restart (pd-alloc=$(pd_allocations))"
-            if restart_modem; then
-                if ! wait_growth wlfw_servers "$srv_before" 150; then
-                    cnss_cycle
-                    wait_growth wlfw_servers "$srv_before" 100 || \
-                        log "no WLFW server after modem restart"
-                fi
-            fi
+    # 7) wait up to 25s for wlan0, exactly like the working test script
+    local wi=0
+    while [ $wi -lt 25 ]; do
+        if [ -e /sys/class/net/wlan0 ]; then
+            log "wlan0 is up after ${wi}s"
+            return 0
         fi
-    fi
-
-    log "wlfw: pd-alloc=$(pd_allocations) qmi-servers=$(wlfw_servers)"
-
-    # wlan0 appears once qcacld has loaded wlanmdsp.mbn and the calibrations;
-    # that takes several seconds after "WLAN FW is ready".
-    if wait_wlan0 45; then
-        return 0
-    fi
-    dump_wlan_diag "wlan0 missing after WLFW bring-up"
+        sleep 1
+        wi=$((wi + 1))
+    done
+    dump_wlan_diag "wlan0 missing 25s after ON"
     return 1
 }
 
 wlan_down() {
     [ -e /dev/wlan ] && printf 'OFF\n' > /dev/wlan 2>/dev/null
-
-    # Let the modem shut down while rmt_storage can still take its final sync.
-    setprop ctl.stop aera-cnss-daemon
+    kill_wifi_daemons
+    stop_wifi_services keepdown
+    setprop ctl.stop aera-modem 2>/dev/null
     sleep 1
+    kill_wifi_daemons
     rm -f /data/vendor/wifi/sockets/cnss_user_server /data/vendor/wifi/sockets/cnss_user_client 2>/dev/null
     umount /data/vendor/wifi/sockets 2>/dev/null
-    setprop ctl.stop aera-pm-proxy
-    setprop ctl.stop aera-pm-service
-    setprop ctl.stop aera-modem
-    sleep 3
-    setprop ctl.stop aera-tftp-server
-    setprop ctl.stop aera-pd-mapper
-    setprop ctl.stop aera-rmt-storage
-    setprop ctl.stop aera-qrtr-ns
     umount /data/vendor/tombstones/rfs 2>/dev/null
-
     if [ -f $MOUNTED_FLAG ]; then
         umount $FW_MNT 2>/dev/null
         rm -f $MOUNTED_FLAG

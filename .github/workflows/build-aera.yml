@@ -424,6 +424,16 @@ jobs:
           install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapper@4.0.so"
           install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.0.so"
           install -D -m 0644 "$src/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so" "$dst/recovery/root/vendor/lib64/vendor.qti.hardware.display.mapperextensions@1.1.so"
+          # recovery's ld.config [recovery] namespace searches only /system/lib64.
+          # eglSubDriverAndroid.so (vendor/lib64/egl) needs these mapper deps
+          # from that namespace or eglInitialize() fails; keep both copies.
+          for lib in vendor.qti.hardware.display.mapper@2.0.so \
+                     vendor.qti.hardware.display.mapper@3.0.so \
+                     vendor.qti.hardware.display.mapper@4.0.so \
+                     vendor.qti.hardware.display.mapperextensions@1.0.so \
+                     vendor.qti.hardware.display.mapperextensions@1.1.so; do
+            install -D -m 0644 "$src/vendor/lib64/$lib" "$dst/recovery/root/system/lib64/$lib"
+          done
           grep -q 'aera-pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q '/vendor/bin/pm-service' "$dst/recovery/root/init.recovery.wifi.rc"
           grep -q 'dmask=0222,fmask=0333' "$dst/recovery/root/system/bin/aera-wlan.sh"
